@@ -65,30 +65,30 @@ $$T(x, y, 0) = T_0(x, y), \qquad (x, y) \in \Omega$$
 | Density | $\rho$ | $8200.0$ | $\text{kg/m}^3$ |
 | Specific heat capacity | $c_p$ | $500.0$ | $\text{J/(kg}\cdot\text{K)}$ |
 | Thermal diffusivity | $\alpha = k/(\rho c_p)$ | $4.87804878 \times 10^{-6}$ | $\text{m}^2/\text{s}$ |
-| Gas-side heat transfer coeff. | $h_{\text{top}}$ | $1000.0$ | $\text{W/(m}^2\cdot\text{K)}$ |
-| Cooling-side heat transfer coeff. | $h_{\text{bot}}$ | $500.0$ | $\text{W/(m}^2\cdot\text{K)}$ |
-| Initial temperature | $T_0$ | $600.0$ | $\text{K}$ |
-| Target gas temperature | $T_{\text{gas}}$ | $1200.0$ | $\text{K}$ |
-| Target coolant temperature | $T_{\text{cool}}$ | $450.0$ | $\text{K}$ |
-| Smooth ramp time constant | $\tau_{\text{ramp}}$ | $1.0$ | $\text{s}$ |
-| Volumetric heat source (baseline) | $Q$ | $0.0$ | $\text{W/m}^3$ |
+| Gas-side heat transfer coeff. (base) | $h_{\text{gas,base}}$ | $1000.0$ | $\text{W/(m}^2\cdot\text{K)}$ |
+| Gas-side convection scaling | $h_{\text{scale}}$ | $1.0$ | dimensionless |
+| Cooling-wall heat transfer coeff. | $h_{\text{cool}}$ | $500.0$ | $\text{W/(m}^2\cdot\text{K)}$ |
+| Initial temperature | $T_0$ | $300.0$ | $\text{K}$ |
+| Peak gas temperature | $T_{\text{gas,peak}}$ | $1400.0$ | $\text{K}$ |
+| Gas temperature ramp time | $\tau_{\text{ramp}}$ | $20.0$ | $\text{s}$ |
+| Coolant temperature | $T_{\text{cool}}$ | $300.0$ | $\text{K}$ |
+| Nominal volumetric heat source | $Q$ | $0.0$ | $\text{W/m}^3$ |
 
 Notice the characteristic through-thickness diffusion time is $L_y^2 / \alpha \approx 20.5\text{ s}$, so $t \in [0, 20\text{ s}]$ captures the primary transient heat-up and gradient formation across the $y$-direction.
 
 ### 3.1 Boundary and Initial Compatibility
 
 To keep initial and boundary conditions mathematically compatible at $t = 0$ and at all four corners:
-- **Initial condition:** Uniform $T(x, y, 0) = T_0 = 600\text{ K}$, so $\nabla T(x, y, 0) = \mathbf{0}$.
+- **Initial condition:** Uniform $T(x, y, 0) = T_0 = 300\text{ K}$, so $\nabla T(x, y, 0) = \mathbf{0}$.
 - **Left ($x = 0$) and Right ($x = L_x$):** Adiabatic Neumann ($q_{\text{out}} = 0$), giving $\frac{\partial T}{\partial x} = 0$, consistent with $T_0$ at $t = 0$ and with the top/bottom Robin conditions at all four corners.
-- **Top ($y = L_y$, gas side):** Robin with $h_{\text{top}} = 1000\text{ W/(m}^2\cdot\text{K)}$ and smoothly ramped ambient temperature:
-  $$T_{\infty,\text{top}}(t) = T_0 + (T_{\text{gas}} - T_0)\left(1 - e^{-t/\tau_{\text{ramp}}}\right)$$
-  At $t = 0$, $T_{\infty,\text{top}}(0) = T_0 = 600\text{ K}$, so the initial boundary flux $-k \frac{\partial T}{\partial y} = h_{\text{top}}(T_0 - T_0) = 0$ matches $\nabla T(x, y, 0) = \mathbf{0}$.
-- **Bottom ($y = 0$, cooling side):** Robin with $h_{\text{bot}} = 500\text{ W/(m}^2\cdot\text{K)}$ and smoothly ramped coolant temperature:
-  $$T_{\infty,\text{bot}}(t) = T_0 + (T_{\text{cool}} - T_0)\left(1 - e^{-t/\tau_{\text{ramp}}}\right)$$
-  At $t = 0$, $T_{\infty,\text{bot}}(0) = T_0 = 600\text{ K}$, matching the zero initial flux.
+- **Top ($y = L_y$, outer gas-exposed surface):** Robin with $h_{\text{top}} = h_{\text{scale}} \cdot h_{\text{gas,base}} = 1000\text{ W/(m}^2\cdot\text{K)}$ and a smooth ramp from $T_0$ to $T_{\text{gas,peak}}$ over $\tau_{\text{ramp}} = 20.0\text{ s}$:
+  $$T_{\infty,\text{top}}(t) = T_0 + (T_{\text{gas,peak}} - T_0)\,\sin^2\!\left(\frac{\pi}{2}\,\min\!\left(\frac{t}{\tau_{\text{ramp}}}, 1.0\right)\right)$$
+  At $t = 0$, $T_{\infty,\text{top}}(0) = T_0 = 300\text{ K}$ with $\frac{d T_{\infty,\text{top}}}{dt}(0) = 0$, so the initial boundary flux $-k \frac{\partial T}{\partial y} = h_{\text{top}}(T_0 - T_0) = 0$ matches $\nabla T(x, y, 0) = \mathbf{0}$, and $T_{\infty,\text{top}}(20\text{ s}) = 1400\text{ K}$.
+- **Bottom ($y = 0$, cooling-hole wall boundary):** Separate Robin convective boundary with $h_{\text{bot}} = h_{\text{cool}} = 500\text{ W/(m}^2\cdot\text{K)}$ and coolant temperature $T_{\infty,\text{bot}}(t) = T_{\text{cool}} = 300\text{ K}$.
+  At $t = 0$, $T_{\infty,\text{bot}}(0) = T_0 = 300\text{ K}$, matching the zero initial flux.
 
 **Separate hard cases (explicitly labeled when used):**
-1. **Thermal shock case:** Discontinuous step in boundary temperature or ambient temperature at $t = 0^+$ (e.g., constant $T_{\infty,\text{top}} = 1200\text{ K}$ or Dirichlet $T(x, L_y, t) = 1200\text{ K}$ for $t > 0$ with $T(x, y, 0) = 600\text{ K}$). Used specifically to stress-test Crank–Nicolson oscillation warnings and adaptive PINN sampling.
+1. **Thermal shock case:** Discontinuous step in boundary temperature or ambient temperature at $t = 0^+$ (e.g., constant $T_{\infty,\text{top}} = 1400\text{ K}$ or Dirichlet $T(x, L_y, t) = 1400\text{ K}$ for $t > 0$ with $T(x, y, 0) = 300\text{ K}$). Used specifically to stress-test Crank–Nicolson oscillation warnings and adaptive PINN sampling.
 2. **Sharp-gradient localized source case:** Smooth Gaussian volumetric heat source $Q(x, y, t) = Q_0 \left(1 - e^{-t/\tau_Q}\right) \exp\left(-\frac{(x - x_c)^2}{2\sigma_x^2} - \frac{(y - y_c)^2}{2\sigma_y^2}\right)$ (e.g., $Q_0 = 2 \times 10^7\text{ W/m}^3$, $\sigma_x = \sigma_y = 0.0015\text{ m}$), creating steep local gradients where uniform collocation under-resolves the hotspot.
 
 ---
@@ -103,13 +103,13 @@ Choose fixed reference scales independent of unknown or varying parameters:
 - Reference length: $L_{\text{ref}} = L_y = 0.01\text{ m}$ (or configurable $L_{\text{ref}} > 0$).
 - Reference diffusivity: $\alpha_{\text{ref}} = \frac{k_{\text{ref}}}{\rho_{\text{ref}} c_{p,\text{ref}}} = \frac{20.0}{8200.0 \times 500.0} = 4.87804878 \times 10^{-6}\text{ m}^2/\text{s}$. **Crucial:** $\alpha_{\text{ref}}$ stays fixed even when $\alpha$ varies across conditions or is estimated in inverse problems.
 - Reference time: $t_{\text{ref}} = \frac{L_{\text{ref}}^2}{\alpha_{\text{ref}}} \approx 20.5\text{ s}$.
-- Reference temperature offset and span: $T_{\text{ref}} = 600.0\text{ K}$, $\Delta T = 600.0\text{ K}$ (representing $T_{\text{gas}} - T_0$).
+- Reference temperature offset and span: $T_{\text{ref}} = 300.0\text{ K}$, $\Delta T = 1100.0\text{ K}$ (representing $T_{\text{gas,peak}} - T_0$).
 
 Define dimensionless variables:
 
 $$\hat{x} = \frac{x}{L_{\text{ref}}}, \qquad \hat{y} = \frac{y}{L_{\text{ref}}}, \qquad \hat{t} = \frac{t}{t_{\text{ref}}}, \qquad \theta(\hat{x}, \hat{y}, \hat{t}) = \frac{T(x, y, t) - T_{\text{ref}}}{\Delta T}$$
 
-For the default case ($L_x = 0.02\text{ m}$, $L_y = 0.01\text{ m}$, $t_{\max} = 20\text{ s}$), the scaled coordinates lie in $\hat{x} \in [0, 2]$, $\hat{y} \in [0, 1]$, $\hat{t} \in [0, 0.9756]$, and $\theta \in [-0.25, 1.0]$.
+For the default case ($L_x = 0.02\text{ m}$, $L_y = 0.01\text{ m}$, $t_{\max} = 20\text{ s}$), the scaled coordinates lie in $\hat{x} \in [0, 2]$, $\hat{y} \in [0, 1]$, $\hat{t} \in [0, 0.9756]$, and $\theta \in [0.0, 1.0]$ (for $Q = 0$).
 
 ### 4.2 Chain-Rule Transformation of Derivatives
 

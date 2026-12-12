@@ -26,6 +26,7 @@ dev = [
 include = ["backend*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["backend/tests"]
 markers = [
     "slow: marks long-running training or benchmark tests (deselect with '-m \"not slow\"')",

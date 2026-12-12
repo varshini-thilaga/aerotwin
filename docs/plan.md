@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Current Milestone:** M0 (Inspection, specification, plan)
+- **Current Milestone:** M1 Complete (Ready for M2 upon review)
 
 ---
 
@@ -49,8 +49,8 @@ docs/             # Scientific specification, verification, methodology, integra
 
 | Milestone | Scope | Key Acceptance Gate | Status |
 | :---: | :--- | :--- | :---: |
-| **M0** | Repo inspection, `docs/scientific_spec.md`, `docs/plan.md`, env files, `.gitignore` | Clean lint/diff check; assumptions & questions documented | **In Progress** |
-| **M1** | Typed dataclasses, protocols, dummy engine (`backend/inference/`), export schema | Type-checked interfaces, unit tests for shapes/units/dummy outputs, no FastAPI | `PENDING` |
+| **M0** | Repo inspection, `docs/scientific_spec.md`, `docs/plan.md`, env files, `.gitignore` | Clean lint/diff check; assumptions & questions documented | **Complete** |
+| **M1** | Typed dataclasses, protocols, dummy engine (`backend/inference/`), export schema | Type-checked interfaces, unit tests for shapes/units/dummy outputs, no FastAPI | **Complete** |
 | **M2** | Independent Crank–Nicolson solver (`float64`), ghost-node Neumann/Robin, corner logic | Analytical mode, MMS for Neumann & Robin, observed order ~2 in space/time, energy balance, warning on large $\alpha\Delta t/\Delta x^2$ | `PENDING` |
 | **M3** | Dense reference fields, sparse noisy sensors, spatial/temporal/parametric splits, manifests | Reproducibility from seed, zero split overlap, training-only normalization, noise stats verified | `PENDING` |
 | **M4** | Baseline MLPs (sensors-only & sensors+IC/BC), scaled relative $L_2$, MAE, RMSE, max error | Forward shape tests, hand-verified metrics, checkpoint round-trip | `PENDING` |
