@@ -1,0 +1,77 @@
+"""Public versioned scientific engine interfaces and M1 dummy implementation."""
+
+from __future__ import annotations
+
+from backend.inference.contracts import (
+    CHECKPOINT_FORMAT_VERSION,
+    EXPORT_FORMAT_VERSION,
+    INTERFACE_SCHEMA_VERSION,
+    CheckpointPayload,
+    FieldGridSpec,
+    FieldPredictionResult,
+    ModelMetadata,
+    ObservationBatch,
+    ParameterEstimateResult,
+    PDEResidualModel,
+    PDEResidualResult,
+    PredictionRequest,
+    PredictionResult,
+    ReliabilityAssessment,
+    ScientificEngine,
+    ThermalAnalysisResult,
+    ThermalThresholds,
+    TrainableParameterInfo,
+    TrainableThermalModel,
+    TrainingConfig,
+    check_schema_compatibility,
+)
+from backend.inference.dummy import DummyThermalEngine
+from backend.inference.errors import (
+    AeroTwinError,
+    ConfigurationError,
+    SchemaVersionError,
+    ValidationError,
+)
+from backend.inference.serialization import (
+    export_temperature_field_dict,
+    load_checkpoint,
+    load_temperature_field_json,
+    load_training_config,
+    save_checkpoint,
+    save_temperature_field_json,
+)
+
+__all__ = [
+    "CHECKPOINT_FORMAT_VERSION",
+    "EXPORT_FORMAT_VERSION",
+    "INTERFACE_SCHEMA_VERSION",
+    "AeroTwinError",
+    "CheckpointPayload",
+    "ConfigurationError",
+    "DummyThermalEngine",
+    "FieldGridSpec",
+    "FieldPredictionResult",
+    "ModelMetadata",
+    "ObservationBatch",
+    "PDEResidualModel",
+    "PDEResidualResult",
+    "ParameterEstimateResult",
+    "PredictionRequest",
+    "PredictionResult",
+    "ReliabilityAssessment",
+    "SchemaVersionError",
+    "ScientificEngine",
+    "ThermalAnalysisResult",
+    "ThermalThresholds",
+    "TrainableParameterInfo",
+    "TrainableThermalModel",
+    "TrainingConfig",
+    "ValidationError",
+    "check_schema_compatibility",
+    "export_temperature_field_dict",
+    "load_checkpoint",
+    "load_temperature_field_json",
+    "load_training_config",
+    "save_checkpoint",
+    "save_temperature_field_json",
+]

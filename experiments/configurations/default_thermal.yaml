@@ -1,0 +1,73 @@
+# Illustrative synthetic benchmark configuration for AeroTwin Phase 1.
+# DISCLAIMER: These values define an illustrative 2D rectangular metallic-section
+# benchmark and are NOT experimentally validated turbine engine measurements or
+# certified safety limits.
+
+schema_version: "1.0.0"
+case_name: "default_turbine_section_benchmark"
+is_illustrative_synthetic: true
+
+domain:
+  Lx_m: 0.02
+  Ly_m: 0.01
+  t_max_s: 20.0
+  units:
+    Lx_m: "m"
+    Ly_m: "m"
+    t_max_s: "s"
+
+material:
+  # Representative constant isotropic superalloy-scale properties (illustrative)
+  k_W_per_mK: 20.0
+  rho_kg_per_m3: 8200.0
+  cp_J_per_kgK: 500.0
+  valid_ranges:
+    k_W_per_mK: [5.0, 60.0]
+    rho_kg_per_m3: [4000.0, 10000.0]
+    cp_J_per_kgK: [300.0, 900.0]
+
+reference_scales:
+  # Fixed reference scales for nondimensionalization (alpha_ref stays fixed across conditions)
+  L_ref_m: 0.01
+  T_ref_K: 300.0
+  delta_T_K: 1100.0
+  alpha_ref_m2_per_s: 4.878048780487805e-06
+
+conditions:
+  initial_temperature_K: 300.0
+  peak_gas_temperature_K: 1400.0
+  gas_ramp_time_s: 20.0
+  ramp_profile: "smooth_sin2"
+  h_scale: 1.0
+  nominal_heat_source_W_per_m3: 0.0
+  boundaries:
+    top_outer_surface:
+      type: "robin"
+      h_base_W_per_m2K: 1000.0
+      T_inf_start_K: 300.0
+      T_inf_peak_K: 1400.0
+      description: "Outer gas-exposed surface with scaled Robin convection"
+    bottom_cooling_wall:
+      type: "robin"
+      h_W_per_m2K: 500.0
+      T_inf_K: 300.0
+      description: "Cooling-hole wall proxy with separate convective boundary condition"
+    left_wall:
+      type: "neumann"
+      q_out_W_per_m2: 0.0
+      description: "Adiabatic symmetry boundary at x = 0"
+    right_wall:
+      type: "neumann"
+      q_out_W_per_m2: 0.0
+      description: "Adiabatic symmetry boundary at x = Lx"
+  valid_ranges:
+    T_K: [200.0, 2200.0]
+    h_W_per_m2K: [0.0, 10000.0]
+    h_scale: [0.1, 5.0]
+    gas_ramp_time_s: [0.01, 120.0]
+
+assumptions:
+  - "2D rectangular approximation (not full 3D turbine blade geometry)."
+  - "Constant isotropic thermal conductivity, density, and specific heat."
+  - "No fluid flow, film cooling, thermal radiation, or thermoelasticity."
+  - "Cooling-hole wall represented on bottom boundary (y = 0) in Phase 1 2D section."

@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+
+# Environment variables
+.env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Model checkpoints and large binary arrays
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.bin
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.parquet
+*.pkl
+experiments/checkpoints/
+
+# Generated datasets (git-ignored except manifests and small samples)
+datasets/*
+!datasets/README.md
+!datasets/*/
+!datasets/*/manifest.json
+!datasets/samples/
+!datasets/samples/**
+
+# Testing & linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

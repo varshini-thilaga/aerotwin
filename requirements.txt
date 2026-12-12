@@ -1,0 +1,8 @@
+# Pinned scientific ML and engineering dependencies for AeroTwin Phase 1
+torch==2.15.0
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+pyyaml==6.0.4
+pytest==9.2.0
+ruff==0.17.7
