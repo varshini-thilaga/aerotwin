@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aerotwin"
+version = "0.1.0"
+description = "AeroTwin Phase 1: Adaptive physics-informed scientific ML engine for 2D transient thermal prediction"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch==2.15.0",
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "matplotlib==3.11.2",
+    "pyyaml==6.0.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+markers = [
+    "slow: marks long-running training or benchmark tests (deselect with '-m \"not slow\"')",
+]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
