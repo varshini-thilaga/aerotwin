@@ -40,6 +40,14 @@ conditions:
   ramp_profile: "smooth_sin2"
   h_scale: 1.0
   nominal_heat_source_W_per_m3: 0.0
+  gaussian_heat_source:
+    enabled: false
+    peak_Q_W_per_m3: 0.0
+    center_x_m: 0.01
+    center_y_m: 0.005
+    sigma_x_m: 0.0015
+    sigma_y_m: 0.0015
+    turn_on_time_s: 1.0
   boundaries:
     top_outer_surface:
       type: "robin"
