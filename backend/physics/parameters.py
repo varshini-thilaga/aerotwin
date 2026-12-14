@@ -125,6 +125,8 @@ class ThermalParameterRegistry:
         "h_scale",
         "Q_nominal",
         "gas_ramp_time",
+        "L_ref",
+        "t_c",
     )
 
     def __post_init__(self) -> None:
@@ -139,6 +141,12 @@ class ThermalParameterRegistry:
         expected_alpha = k / (rho * cp)
         if not math.isclose(alpha, expected_alpha, rel_tol=1e-9, abs_tol=1e-15):
             raise ValidationError(f"alpha ({alpha}) must equal k/(rho*cp) ({expected_alpha})")
+
+        L_ref = self.parameters["L_ref"].value
+        t_c = self.parameters["t_c"].value
+        expected_t_c = (L_ref**2) / self.reference_scales.alpha_ref_m2_per_s
+        if not math.isclose(t_c, expected_t_c, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValidationError(f"t_c ({t_c}) must equal L_ref^2/alpha_ref ({expected_t_c})")
 
     def get(self, key: str) -> PhysicalParameterSpec:
         """Retrieve a PhysicalParameterSpec by canonical key."""
@@ -361,6 +369,28 @@ class ThermalParameterRegistry:
             T_ref_K=T0,
             delta_T_K=max(abs(T_gas_peak - T0), 1.0),
             alpha_ref_m2_per_s=alpha_val,
+        )
+        params["L_ref"] = PhysicalParameterSpec(
+            key="L_ref",
+            name="Characteristic length",
+            symbol="L",
+            value=scales.L_ref_m,
+            unit=UNITS["length"],
+            meaning="Reference conduction length scale used for nondimensionalization",
+            source="Section thickness Ly of 2D turbine-section benchmark",
+            status=ParameterStatus.ILLUSTRATIVE,
+            valid_range=(1e-4, 1.0),
+        )
+        params["t_c"] = PhysicalParameterSpec(
+            key="t_c",
+            name="Characteristic diffusion time",
+            symbol="t_c",
+            value=scales.t_ref_s,
+            unit=UNITS["time"],
+            meaning="Reference thermal diffusion timescale L^2 / alpha_ref",
+            source="Derived analytically from L and fixed alpha_ref",
+            status=ParameterStatus.DERIVED,
+            valid_range=(1e-3, 1e5),
         )
         return cls(
             domain=domain,

@@ -74,7 +74,12 @@ def test_parameter_registry_and_thermal_diffusivity() -> None:
         "h_c",
         "h_scale",
         "Q_nominal",
+        "L_ref",
+        "t_c",
     }.issubset(keys)
+    assert reg.value("t_c") == pytest.approx(
+        reg.value("L_ref") ** 2 / reg.reference_scales.alpha_ref_m2_per_s, rel=1e-12
+    )
     for row in table:
         assert row["status"] in {ParameterStatus.ILLUSTRATIVE.value, ParameterStatus.DERIVED.value}
         assert row["unit"] and row["symbol"] and row["meaning"] and row["source"]
@@ -96,6 +101,13 @@ def test_heat_equation_residual_analytical_and_variable_k() -> None:
     res_dim = HeatTransferEquations.dimensional_pde_residual(T_exact, x, y, t, mat, cond)
     assert res_dim.shape == (24, 1)
     assert torch.max(torch.abs(res_dim)).item() < 1e-11
+
+    # 1D analytical conduction mode across thickness y (x-independent):
+    # T(x, y, t) = 300 + 250 * cos(pi*y/(2*Ly)) * exp(-alpha * (pi/(2*Ly))^2 * t)
+    ky_1d = 0.5 * math.pi / Ly
+    T_1d = 300.0 + 250.0 * torch.cos(ky_1d * y) * torch.exp(-mat.alpha_m2_per_s * (ky_1d**2) * t)
+    res_1d = HeatTransferEquations.dimensional_pde_residual(T_1d, x, y, t, mat, cond)
+    assert torch.max(torch.abs(res_1d)).item() < 1e-11
 
     # Spatially varying conductivity k(x, y) = k0 * (1 + 0.5 * x / Lx)
     # T(x, y, t) = 300 + 80 * sin(pi * x / Lx):
