@@ -1,0 +1,132 @@
+"""FastAPI application entrypoint and routes for AeroTwin Phase 1."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+import numpy as np
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
+from backend.app.schemas import (
+    ErrorResponse,
+    FieldPredictionRequest,
+    FieldPredictionResponse,
+    HealthResponse,
+)
+from backend.inference import (
+    EXPORT_FORMAT_VERSION,
+    AeroTwinError,
+    ConfigurationError,
+    FieldGridSpec,
+    SchemaVersionError,
+    ValidationError,
+    export_temperature_field_dict,
+)
+from backend.physics import MaterialProperties
+
+
+def create_app() -> FastAPI:
+    """Create and configure the AeroTwin FastAPI application."""
+    application = FastAPI(
+        title="AeroTwin Backend API",
+        version="0.1.0",
+        description=(
+            "FastAPI integration layer exposing AeroTwin scientific engine contracts "
+            "for transient 2D turbine-section thermal prediction."
+        ),
+    )
+
+    @application.exception_handler(ValidationError)
+    async def handle_validation_error(_request: Request, exc: ValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content=ErrorResponse(detail=str(exc), error_type="ValidationError").model_dump(),
+        )
+
+    @application.exception_handler(SchemaVersionError)
+    async def handle_schema_version_error(
+        _request: Request, exc: SchemaVersionError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content=ErrorResponse(detail=str(exc), error_type="SchemaVersionError").model_dump(),
+        )
+
+    @application.exception_handler(ConfigurationError)
+    async def handle_configuration_error(
+        _request: Request, exc: ConfigurationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content=ErrorResponse(detail=str(exc), error_type="ConfigurationError").model_dump(),
+        )
+
+    @application.exception_handler(AeroTwinError)
+    async def handle_aerotwin_error(_request: Request, exc: AeroTwinError) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content=ErrorResponse(detail=str(exc), error_type=type(exc).__name__).model_dump(),
+        )
+
+    @application.get("/health", response_model=HealthResponse, tags=["health"])
+    def health_check(
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> HealthResponse:
+        """Report service health and active scientific engine metadata."""
+        meta = runtime.metadata
+        return HealthResponse(
+            status="ok",
+            model_name=meta.model_name,
+            model_version=meta.model_version,
+            model_type=meta.model_type,
+            is_dummy=meta.is_dummy,
+            schema_version=meta.schema_version,
+            export_format_version=EXPORT_FORMAT_VERSION,
+        )
+
+    @application.post(
+        "/api/v1/predict/field",
+        response_model=FieldPredictionResponse,
+        response_model_exclude_none=True,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["prediction"],
+    )
+    def predict_field(
+        payload: FieldPredictionRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Predict temperature field over a structured (Nt, Ny, Nx) SI grid."""
+        grid = FieldGridSpec(
+            x_m=np.asarray(payload.x_m, dtype=np.float64),
+            y_m=np.asarray(payload.y_m, dtype=np.float64),
+            t_s=np.asarray(payload.t_s, dtype=np.float64),
+            domain=runtime.conditions.domain,
+        )
+        material = (
+            MaterialProperties(
+                k_W_per_mK=payload.material.k_W_per_mK,
+                rho_kg_per_m3=payload.material.rho_kg_per_m3,
+                cp_J_per_kgK=payload.material.cp_J_per_kgK,
+            )
+            if payload.material is not None
+            else runtime.material
+        )
+        field = runtime.engine.predict_field(
+            grid,
+            runtime.conditions,
+            material,
+            return_gradients=payload.return_gradients,
+            return_spread=payload.return_spread,
+        )
+        return export_temperature_field_dict(field)
+
+    return application
+
+
+app = create_app()
