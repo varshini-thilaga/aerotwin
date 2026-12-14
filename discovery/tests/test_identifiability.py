@@ -1,0 +1,287 @@
+"""Tests for Fisher Information Matrix identifiability analysis of k and h."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from discovery.identifiability import (
+    PARAM_UNITS,
+    ObservationData,
+    ThermalProblemSpec,
+    analyze_identifiability,
+    analytical_robin_slab_temperature,
+    compute_fisher_information,
+    compute_sensitivity_matrix,
+    estimate_parameters_nls,
+)
+
+
+def _linear_forward(
+    x_m: np.ndarray,
+    y_m: np.ndarray,
+    t_s: np.ndarray,
+    spec: ThermalProblemSpec,
+) -> np.ndarray:
+    """Exact linear forward model T = k * x + h_top * y for closed-form FIM checks."""
+    del t_s
+    return spec.k_W_per_mK * x_m + spec.h_top_W_per_m2K * y_m
+
+
+def _pure_diffusivity_forward(
+    x_m: np.ndarray,
+    y_m: np.ndarray,
+    t_s: np.ndarray,
+    spec: ThermalProblemSpec,
+) -> np.ndarray:
+    """1D semi-infinite/decaying mode depending solely on alpha = k / (rho * cp)."""
+    del x_m
+    return spec.T0_K + 200.0 * np.sin(math.pi * y_m / spec.Ly_m) * np.exp(
+        -((math.pi / spec.Ly_m) ** 2) * spec.alpha_m2_per_s * t_s
+    )
+
+
+def test_linear_model_fim_and_crlb_match_closed_form() -> None:
+    """Verify sensitivity matrix, FIM, and CRLB match analytical linear-regression math."""
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    x = np.array([0.002, 0.008, 0.014, 0.018], dtype=np.float64)
+    y = np.array([0.001, 0.006, 0.003, 0.009], dtype=np.float64)
+    t = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+    sigma = 2.0
+
+    sens = compute_sensitivity_matrix(
+        _linear_forward,
+        x,
+        y,
+        t,
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+    )
+    expected_S = np.column_stack([x, y])
+    np.testing.assert_allclose(sens.jacobian, expected_S, rtol=1e-7, atol=1e-9)
+
+    res = compute_fisher_information(sens, noise_std_K=sigma)
+    expected_fim = (expected_S.T @ expected_S) / (sigma**2)
+    expected_cov = np.linalg.inv(expected_fim)
+    np.testing.assert_allclose(res.fim, expected_fim, rtol=1e-7, atol=1e-10)
+    assert res.crlb_covariance is not None
+    np.testing.assert_allclose(res.crlb_covariance, expected_cov, rtol=1e-7, atol=1e-10)
+    assert res.crlb_std["k_W_per_mK"] == pytest.approx(math.sqrt(expected_cov[0, 0]), rel=1e-7)
+    assert res.crlb_std["h_top_W_per_m2K"] == pytest.approx(math.sqrt(expected_cov[1, 1]), rel=1e-7)
+    assert res.effective_rank == 2
+    assert res.is_identifiable is True
+
+
+def test_analytical_robin_slab_satisfies_ic_pde_and_robin_bcs() -> None:
+    """Verify analytical transient Robin slab satisfies IC, heat equation, and Robin BCs."""
+    spec = ThermalProblemSpec()
+    # Initial condition t = 0
+    x0 = np.full(5, 0.01, dtype=np.float64)
+    y0 = np.linspace(0.0, spec.Ly_m, 5)
+    t0 = np.zeros(5, dtype=np.float64)
+    T_ic = analytical_robin_slab_temperature(x0, y0, t0, spec)
+    np.testing.assert_allclose(T_ic, spec.T0_K, rtol=1e-12, atol=1e-12)
+
+    # Interior PDE check: dT/dt == alpha * d2T/dy2
+    yc = np.array([0.0025, 0.0050, 0.0075], dtype=np.float64)
+    xc = np.full_like(yc, 0.01)
+    tc = np.array([2.0, 5.0, 10.0], dtype=np.float64)
+    eps_t = 1e-4
+    eps_y = 1e-6
+    T_mid = analytical_robin_slab_temperature(xc, yc, tc, spec)
+    dT_dt = (
+        analytical_robin_slab_temperature(xc, yc, tc + eps_t, spec)
+        - analytical_robin_slab_temperature(xc, yc, tc - eps_t, spec)
+    ) / (2.0 * eps_t)
+    d2T_dy2 = (
+        analytical_robin_slab_temperature(xc, yc + eps_y, tc, spec)
+        - 2.0 * T_mid
+        + analytical_robin_slab_temperature(xc, yc - eps_y, tc, spec)
+    ) / (eps_y**2)
+    np.testing.assert_allclose(dT_dt, spec.alpha_m2_per_s * d2T_dy2, rtol=1e-4, atol=1e-3)
+
+    # Robin BC checks at y = 0 (outward normal -y) and y = Ly (outward normal +y)
+    t_bc = np.array([4.0, 12.0], dtype=np.float64)
+    x_bc = np.array([0.01, 0.01], dtype=np.float64)
+    h_fd = 1e-6
+    T_bot = analytical_robin_slab_temperature(x_bc, np.zeros(2), t_bc, spec)
+    T_bot_in = analytical_robin_slab_temperature(x_bc, np.full(2, h_fd), t_bc, spec)
+    dT_dy_bot = (-3.0 * T_bot + 4.0 * T_bot_in - analytical_robin_slab_temperature(
+        x_bc, np.full(2, 2.0 * h_fd), t_bc, spec
+    )) / (2.0 * h_fd)
+    # Outward flux: -k (-dT/dy) = h_cool (T - T_cool) => k * dT/dy = h_cool * (T - T_cool)
+    np.testing.assert_allclose(
+        spec.k_W_per_mK * dT_dy_bot,
+        spec.h_cool_W_per_m2K * (T_bot - spec.T_cool_K),
+        rtol=5e-3,
+        atol=5.0,
+    )
+
+    T_top = analytical_robin_slab_temperature(x_bc, np.full(2, spec.Ly_m), t_bc, spec)
+    T_top_in = analytical_robin_slab_temperature(x_bc, np.full(2, spec.Ly_m - h_fd), t_bc, spec)
+    dT_dy_top = (3.0 * T_top - 4.0 * T_top_in + analytical_robin_slab_temperature(
+        x_bc, np.full(2, spec.Ly_m - 2.0 * h_fd), t_bc, spec
+    )) / (2.0 * h_fd)
+    # Outward flux: -k * dT/dy = h_top * (T - T_gas)
+    np.testing.assert_allclose(
+        -spec.k_W_per_mK * dT_dy_top,
+        spec.h_top_W_per_m2K * (T_top - spec.T_gas_K),
+        rtol=5e-3,
+        atol=5.0,
+    )
+
+
+def test_structural_unidentifiability_k_vs_rho_cp_and_scaling_invariance() -> None:
+    """Verify FIM flags rank deficiency when k and rho*cp (or k, rho*cp, h) are collinear."""
+    spec = ThermalProblemSpec()
+    y = np.array([0.002, 0.005, 0.008, 0.004, 0.007], dtype=np.float64)
+    x = np.full_like(y, 0.01)
+    t = np.array([1.0, 3.0, 6.0, 10.0, 15.0], dtype=np.float64)
+
+    # Case 1: Pure diffusivity conduction (Q=0, no Robin parameter dependence) -> rank 1
+    res_alpha = analyze_identifiability(
+        _pure_diffusivity_forward,
+        x,
+        y,
+        t,
+        spec,
+        param_names=("k_W_per_mK", "rho_cp_J_per_m3K"),
+        noise_std_K=1.0,
+    )
+    assert res_alpha.effective_rank == 1
+    assert res_alpha.is_identifiable is False
+    assert math.isinf(res_alpha.crlb_std["k_W_per_mK"])
+    assert any("cannot uniquely separate k" in w for w in res_alpha.warnings)
+
+    # Case 2: Adiabatic bottom (h_cool=0) and unknown (k, rho*cp, h_top) -> scaling symmetry
+    spec_insulated_bot = ThermalProblemSpec(h_cool_W_per_m2K=0.0)
+    res_scale = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x,
+        y,
+        t,
+        spec_insulated_bot,
+        param_names=("k_W_per_mK", "rho_cp_J_per_m3K", "h_top_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+    assert res_scale.effective_rank == 2
+    assert res_scale.is_identifiable is False
+    assert any("Rank-deficient" in w for w in res_scale.warnings)
+
+
+def test_transient_data_improves_kh_identifiability_over_late_steady_data() -> None:
+    """Transient observations break h/k coupling and outperform near-steady observations."""
+    spec = ThermalProblemSpec(t_max_s=200.0, h_cool_W_per_m2K=0.0)
+    y_pts = np.linspace(0.001, spec.Ly_m, 5)
+
+    # Late near-steady window (t in [160, 200] s): approaches uniform T_gas
+    t_late_grid, y_late_grid = np.meshgrid(np.linspace(160.0, 200.0, 4), y_pts, indexing="ij")
+    x_late = np.full(t_late_grid.size, 0.01, dtype=np.float64)
+    res_late = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x_late,
+        y_late_grid.ravel(),
+        t_late_grid.ravel(),
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+
+    # Transient heating window (t in [0.5, 20] s): diffusion and boundary Biot separate k and h
+    t_trans_grid, y_trans_grid = np.meshgrid(
+        np.array([0.5, 2.0, 6.0, 20.0]), y_pts, indexing="ij"
+    )
+    x_trans = np.full(t_trans_grid.size, 0.01, dtype=np.float64)
+    res_trans = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x_trans,
+        y_trans_grid.ravel(),
+        t_trans_grid.ravel(),
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+
+    assert res_trans.effective_rank == 2
+    assert res_trans.is_identifiable is True
+    assert res_trans.condition_number < res_late.condition_number
+    assert res_late.correlation_matrix is not None and res_trans.correlation_matrix is not None
+    assert abs(res_trans.correlation_matrix[0, 1]) < abs(res_late.correlation_matrix[0, 1])
+    assert res_trans.crlb_std["k_W_per_mK"] < res_late.crlb_std["k_W_per_mK"]
+    assert res_trans.crlb_std["h_top_W_per_m2K"] < res_late.crlb_std["h_top_W_per_m2K"]
+
+
+def test_estimate_parameters_nls_recovers_k_and_h_with_crlb_bounds() -> None:
+    """Estimate (k, h_top) from noisy synthetic observations and compare with CRLB."""
+    true_spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    y_grid, t_grid = np.meshgrid(
+        np.array([0.001, 0.003, 0.006, 0.0085, 0.010]),
+        np.array([0.5, 1.5, 4.0, 8.0, 14.0, 20.0]),
+        indexing="ij",
+    )
+    y_obs = y_grid.ravel()
+    t_obs = t_grid.ravel()
+    x_obs = np.full_like(y_obs, 0.01)
+
+    rng = np.random.default_rng(42)
+    sigma = 1.0
+    T_clean = analytical_robin_slab_temperature(x_obs, y_obs, t_obs, true_spec)
+    T_noisy = T_clean + rng.normal(0.0, sigma, size=T_clean.size)
+
+    obs = ObservationData(
+        x_m=x_obs,
+        y_m=y_obs,
+        t_s=t_obs,
+        temperature_K=T_noisy,
+        noise_std_K=sigma,
+    )
+    init_spec = ThermalProblemSpec(k_W_per_mK=12.0, h_top_W_per_m2K=1500.0)
+    out = estimate_parameters_nls(
+        analytical_robin_slab_temperature,
+        obs,
+        init_spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+    )
+
+    assert out.converged is True
+    assert out.units["k_W_per_mK"] == PARAM_UNITS["k_W_per_mK"]
+    assert out.units["h_top_W_per_m2K"] == PARAM_UNITS["h_top_W_per_m2K"]
+    assert out.residual_rms_K < 2.0 * sigma
+    assert out.estimates["k_W_per_mK"] == pytest.approx(20.0, rel=0.05)
+    assert out.estimates["h_top_W_per_m2K"] == pytest.approx(1000.0, rel=0.05)
+
+    # Estimation errors should stay within a 4-sigma CRLB envelope for this well-conditioned case.
+    assert abs(out.estimates["k_W_per_mK"] - 20.0) <= 4.0 * out.uncertainties["k_W_per_mK"]
+    assert abs(out.estimates["h_top_W_per_m2K"] - 1000.0) <= (
+        4.0 * out.uncertainties["h_top_W_per_m2K"]
+    )
+    sens_dict = out.identifiability.to_sensitivity_dict()
+    assert sens_dict["observation_count"] == T_clean.size
+    assert math.isfinite(sens_dict["fisher_condition_number"])
+
+
+def test_validation_rejects_invalid_inputs() -> None:
+    """Verify clear ValueError messages for invalid parameters, noise, or coordinates."""
+    spec = ThermalProblemSpec()
+    x = np.array([0.01, 0.01])
+    y = np.array([0.002, 0.008])
+    t = np.array([1.0, 5.0])
+
+    with pytest.raises(ValueError, match="Unsupported parameter"):
+        analyze_identifiability(_linear_forward, x, y, t, spec, param_names=("unknown_param",))
+
+    with pytest.raises(ValueError, match="duplicates"):
+        analyze_identifiability(
+            _linear_forward, x, y, t, spec, param_names=("k_W_per_mK", "k_W_per_mK")
+        )
+
+    with pytest.raises(ValueError, match="noise_std_K"):
+        analyze_identifiability(_linear_forward, x, y, t, spec, noise_std_K=-0.5)
+
+    with pytest.raises(ValueError, match="x_m must lie within"):
+        analyze_identifiability(_linear_forward, np.array([0.05, 0.01]), y, t, spec)
+
+    with pytest.raises(ValueError, match="strictly positive in Kelvin"):
+        ObservationData(x_m=x, y_m=y, t_s=t, temperature_K=np.array([300.0, -5.0]))
