@@ -56,3 +56,6 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+# Node.js dependencies and build files
+node_modules/
+dist/

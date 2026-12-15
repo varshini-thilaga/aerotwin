@@ -1,0 +1,15 @@
+/** Mirrors the fixture / API payload (schema_version 1.0). SI units: metres, seconds, Kelvin. */
+export interface BladeData {
+  schema_version: string;
+  mesh_id: string;
+  nodes: [number, number][];        // [nn][x, y] metres
+  triangles: [number, number, number][];
+  boundary_edges: [number, number][];
+  boundary_tags: string[];
+  times: number[];                  // [nt] seconds
+  temperature: number[][];          // [nt][nn] Kelvin
+  std: number[][];                  // [nt][nn] Kelvin
+  synthetic?: boolean;
+}
+
+export type Layer = "temperature" | "std";
