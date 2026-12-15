@@ -205,7 +205,7 @@ $$\left(M + \Delta t (K + H)\right) \mathbf{T}^{n+1} = M \mathbf{T}^n + \Delta t
 
 - **System properties:** $M$, $K$, and $H$ are sparse symmetric positive semi-definite ($M + \Delta t(K+H)$ is symmetric positive definite), solved in `float64` via sparse factorization.
 - **Initial condition:** Applied directly at $t = 0$ via nodal evaluation $T_j^0 = T_0(x_j, y_j)$ (or $L^2$ projection $M \mathbf{T}^0 = \int_\Omega T_0 \boldsymbol{\phi}\, d\Omega$, which coincides with $T_0$ for uniform initial temperature).
-- **Note on Phase 1 rectangular vs. blade-section meshes:** Rectangular benchmarks also support Crank–Nicolson finite differences (2nd order in time) alongside $P_1$ Backward Euler FEM for cooling-hole geometries.
+- **Note on Phase 1 rectangular vs. blade-section meshes:** Rectangular P1 Galerkin FEM with Backward Euler is implemented and verified against a 1D analytical Fourier-series Robin benchmark in [`fem_solver.md`](fem_solver.md) (`backend/numerical/`); cooling-hole blade geometries are scheduled for Days 6–7.
 
 ---
 

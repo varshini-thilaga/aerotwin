@@ -1,0 +1,97 @@
+{
+  "benchmark": "1d_robin_transient_slab_fourier_series",
+  "git_hash": "004bc9ae2a8730487f381c1bedae972ad694f1a5",
+  "mesh": {
+    "n_nodes": 1681,
+    "n_elements": 3200,
+    "h_min_m": 0.0002499999999999985,
+    "h_max_m": 0.000559016994374948,
+    "domain_area_m2": 0.00020000000000000004,
+    "boundary_facet_counts": {
+      "left": 40,
+      "right": 40,
+      "bottom": 40,
+      "top": 40
+    },
+    "x_bounds_m": [
+      0.0,
+      0.02
+    ],
+    "y_bounds_m": [
+      0.0,
+      0.01
+    ],
+    "element_type": "TriP1"
+  },
+  "solver_metadata": {
+    "method": "P1_Galerkin_FEM_Backward_Euler",
+    "dtype": "float64",
+    "dt_s": 0.05,
+    "t_max_s": 20.0,
+    "n_steps": 400,
+    "n_dofs": 1681,
+    "mesh_fourier_number": 3.902439024390291,
+    "wall_time_s": 0.7789469999997891,
+    "skfem_version": "12.0.2",
+    "scipy_version": "1.18.1",
+    "numpy_version": "2.5.5",
+    "accuracy_note": "Backward Euler is L-stable (unconditionally stable for linear SPD systems) but first-order accurate O(dt) in time and second-order O(h^2) in L2 space."
+  },
+  "overall_metrics": {
+    "mae_K": 0.16490270960308687,
+    "rmse_K": 0.21287884683291655,
+    "max_abs_error_K": 4.533332491291901,
+    "relative_l2_error": 0.00041016322409465305,
+    "scaled_relative_l2_error": 0.0008944154058544483
+  },
+  "final_time_metrics": {
+    "mae_K": 0.16563898557100878,
+    "rmse_K": 0.16651986378499922,
+    "max_abs_error_K": 0.2770025001337899,
+    "relative_l2_error": 0.0002448071984957752,
+    "scaled_relative_l2_error": 0.00043636471318635477
+  },
+  "energy_balance": {
+    "final_stored_energy_change_J_per_m": 309661.26231159375,
+    "final_cumulative_convective_loss_J_per_m": -309661.26231164543,
+    "max_abs_residual_J_per_m": 5.168840289115906e-08,
+    "relative_residual": 1.6691917647464557e-13
+  },
+  "saved_plots": [
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\rectangular_mesh.png",
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\initial_temperature_field.png",
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\temperature_fields_evolution.png",
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\fem_vs_analytical_1d.png",
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\error_distribution_1d.png",
+    "E:\\AeroTwin\\experiments\\figures\\day4_fem\\energy_balance_history.png"
+  ],
+  "dt_refinement_study": [
+    {
+      "dt_s": 0.4,
+      "final_rmse_K": 0.8075226178727192,
+      "final_max_abs_error_K": 1.1367803252612703,
+      "overall_scaled_rel_l2": 0.012771647612443662
+    },
+    {
+      "dt_s": 0.2,
+      "final_rmse_K": 0.4082975916243278,
+      "final_max_abs_error_K": 0.6487298405006641,
+      "overall_scaled_rel_l2": 0.006870318443919254,
+      "observed_temporal_order": 0.9838816110301052
+    },
+    {
+      "dt_s": 0.1,
+      "final_rmse_K": 0.2112351311473281,
+      "final_max_abs_error_K": 0.4106513331014412,
+      "overall_scaled_rel_l2": 0.0036227179218467492,
+      "observed_temporal_order": 0.9507712641529307
+    },
+    {
+      "dt_s": 0.05,
+      "final_rmse_K": 0.11624075790310505,
+      "final_max_abs_error_K": 0.30428593922863456,
+      "overall_scaled_rel_l2": 0.0019042221443789985,
+      "observed_temporal_order": 0.8617337789327207
+    }
+  ]
+}
