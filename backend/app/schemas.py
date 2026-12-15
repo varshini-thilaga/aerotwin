@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -44,6 +44,14 @@ class MaterialPropertiesRequest(BaseModel):
     rho_kg_per_m3: float = Field(..., gt=0.0, description="Density in kg/m^3")
     cp_J_per_kgK: float = Field(..., gt=0.0, description="Specific heat capacity in J/(kg*K)")
 
+    @field_validator("k_W_per_mK", "rho_kg_per_m3", "cp_J_per_kgK", mode="before")
+    @classmethod
+    def reject_bool(cls, value: Any) -> Any:
+        """Reject boolean values before float coercion."""
+        if isinstance(value, bool):
+            raise ValueError("Material property values must be numeric, not boolean")
+        return value
+
     @field_validator("k_W_per_mK", "rho_kg_per_m3", "cp_J_per_kgK")
     @classmethod
     def check_finite(cls, value: float) -> float:
@@ -73,6 +81,14 @@ class FieldPredictionRequest(BaseModel):
         default=None,
         description="Optional SI material property overrides; uses default config when omitted",
     )
+
+    @field_validator("x_m", "y_m", "t_s", mode="before")
+    @classmethod
+    def reject_bool_items(cls, values: Any) -> Any:
+        """Reject boolean coordinate entries before float coercion."""
+        if isinstance(values, list) and any(isinstance(item, bool) for item in values):
+            raise ValueError("Coordinate values must be numeric, not boolean")
+        return values
 
     @field_validator("x_m")
     @classmethod

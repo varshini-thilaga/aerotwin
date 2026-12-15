@@ -6,6 +6,7 @@ from typing import Annotated
 
 import numpy as np
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
@@ -37,6 +38,21 @@ def create_app() -> FastAPI:
             "for transient 2D turbine-section thermal prediction."
         ),
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def handle_request_validation_error(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        parts = []
+        for err in exc.errors():
+            loc = ".".join(str(item) for item in err.get("loc", ()))
+            msg = str(err.get("msg", "Invalid input"))
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        detail = "; ".join(parts) if parts else "Request validation failed"
+        return JSONResponse(
+            status_code=422,
+            content=ErrorResponse(detail=detail, error_type="RequestValidationError").model_dump(),
+        )
 
     @application.exception_handler(ValidationError)
     async def handle_validation_error(_request: Request, exc: ValidationError) -> JSONResponse:

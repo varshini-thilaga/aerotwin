@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from typing import Any
+
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.dependencies import get_scientific_runtime
-from backend.app.main import app
-from backend.inference import EXPORT_FORMAT_VERSION, INTERFACE_SCHEMA_VERSION, FieldGridSpec
+from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
+from backend.app.main import app, create_app
+from backend.app.schemas import ErrorResponse, FieldPredictionResponse
+from backend.inference import (
+    EXPORT_FORMAT_VERSION,
+    INTERFACE_SCHEMA_VERSION,
+    ConfigurationError,
+    FieldGridSpec,
+    SchemaVersionError,
+    load_temperature_field_json,
+)
 from backend.physics import UNITS
 
 client = TestClient(app)
@@ -136,37 +149,139 @@ def test_predict_field_rejects_negative_coordinates() -> None:
 
 
 def test_predict_field_rejects_invalid_axes_material_and_extra_fields() -> None:
-    """Verify Pydantic rejects non-increasing axes, short axes, bad material, and extra keys."""
-    non_increasing = {
-        "x_m": [0.01, 0.01],
-        "y_m": [0.0, 0.01],
-        "t_s": [0.0, 20.0],
-    }
-    assert client.post("/api/v1/predict/field", json=non_increasing).status_code == 422
-
-    too_short = {
-        "x_m": [0.01],
-        "y_m": [0.0, 0.01],
-        "t_s": [0.0, 20.0],
-    }
-    assert client.post("/api/v1/predict/field", json=too_short).status_code == 422
-
-    bad_material = {
-        "x_m": [0.0, 0.02],
-        "y_m": [0.0, 0.01],
-        "t_s": [0.0, 20.0],
-        "material": {
-            "k_W_per_mK": -5.0,
-            "rho_kg_per_m3": 8200.0,
-            "cp_J_per_kgK": 500.0,
+    """Verify Pydantic validation failures conform to ErrorResponse with HTTP 422."""
+    invalid_payloads: list[dict[str, Any]] = [
+        {
+            "x_m": [0.01, 0.01],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
         },
-    }
-    assert client.post("/api/v1/predict/field", json=bad_material).status_code == 422
+        {
+            "x_m": [0.01],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
+        },
+        {
+            "x_m": [False, True],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
+        },
+        {
+            "x_m": [0.0, 0.02],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
+            "material": {
+                "k_W_per_mK": -5.0,
+                "rho_kg_per_m3": 8200.0,
+                "cp_J_per_kgK": 500.0,
+            },
+        },
+        {
+            "x_m": [0.0, 0.02],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
+            "material": {
+                "k_W_per_mK": True,
+                "rho_kg_per_m3": 8200.0,
+                "cp_J_per_kgK": 500.0,
+            },
+        },
+        {
+            "x_m": [0.0, 0.02],
+            "y_m": [0.0, 0.01],
+            "t_s": [0.0, 20.0],
+            "unexpected": 123,
+        },
+    ]
+    for bad_payload in invalid_payloads:
+        response = client.post("/api/v1/predict/field", json=bad_payload)
+        assert response.status_code == 422
+        err = ErrorResponse.model_validate(response.json())
+        assert err.error_type == "RequestValidationError"
+        assert err.detail
 
-    extra_field = {
+
+@pytest.mark.parametrize(
+    ("axis_key", "bad_values"),
+    [
+        ("y_m", [0.0, 0.05]),
+        ("t_s", [0.0, 25.0]),
+    ],
+)
+def test_predict_field_rejects_out_of_domain_y_and_t_axes(
+    axis_key: str,
+    bad_values: list[float],
+) -> None:
+    """Verify domain upper-bound checks on y_m and t_s return ErrorResponse 422."""
+    payload: dict[str, Any] = {
         "x_m": [0.0, 0.02],
         "y_m": [0.0, 0.01],
         "t_s": [0.0, 20.0],
-        "unexpected": 123,
     }
-    assert client.post("/api/v1/predict/field", json=extra_field).status_code == 422
+    payload[axis_key] = bad_values
+    response = client.post("/api/v1/predict/field", json=payload)
+    assert response.status_code == 422
+    err = ErrorResponse.model_validate(response.json())
+    assert err.error_type == "ValidationError"
+    assert axis_key in err.detail
+
+
+def test_predict_field_response_round_trips_through_schema_and_serializer(tmp_path: Path) -> None:
+    """Verify API JSON payload validates against FieldPredictionResponse and scientific loader."""
+    payload = {
+        "x_m": [0.0, 0.01, 0.02],
+        "y_m": [0.0, 0.005, 0.01],
+        "t_s": [0.0, 10.0, 20.0],
+        "return_gradients": True,
+        "return_spread": False,
+    }
+    response = client.post("/api/v1/predict/field", json=payload)
+    assert response.status_code == 200
+    parsed = FieldPredictionResponse.model_validate(response.json())
+    assert parsed.layout == "Nt_Ny_Nx"
+    assert parsed.fields.ensemble_spread_K is None
+
+    out_file = tmp_path / "api_field.json"
+    out_file.write_text(json.dumps(response.json()), encoding="utf-8")
+    loaded = load_temperature_field_json(out_file)
+    assert loaded.temperature_K.shape == (3, 3, 3)
+    assert loaded.ensemble_spread_K is None
+
+
+def test_error_handlers_for_configuration_and_schema_errors() -> None:
+    """Verify ConfigurationError (500) and SchemaVersionError (400) map to ErrorResponse."""
+    isolated_app = create_app()
+
+    def _raise_config_error() -> ScientificRuntime:
+        raise ConfigurationError("Broken thermal configuration")
+
+    isolated_app.dependency_overrides[get_scientific_runtime] = _raise_config_error
+    isolated_client = TestClient(isolated_app)
+    res_cfg = isolated_client.get("/health")
+    assert res_cfg.status_code == 500
+    err_cfg = ErrorResponse.model_validate(res_cfg.json())
+    assert err_cfg.error_type == "ConfigurationError"
+    assert "Broken thermal configuration" in err_cfg.detail
+
+    base_runtime = get_scientific_runtime()
+
+    class _BadVersionEngine:
+        def predict_field(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise SchemaVersionError("Incompatible schema 2.0.0")
+
+    bad_runtime = ScientificRuntime(
+        engine=_BadVersionEngine(),  # type: ignore[arg-type]
+        metadata=base_runtime.metadata,
+        conditions=base_runtime.conditions,
+        material=base_runtime.material,
+        reference_scales=base_runtime.reference_scales,
+    )
+    isolated_app.dependency_overrides[get_scientific_runtime] = lambda: bad_runtime
+    res_schema = isolated_client.post(
+        "/api/v1/predict/field",
+        json={"x_m": [0.0, 0.02], "y_m": [0.0, 0.01], "t_s": [0.0, 20.0]},
+    )
+    assert res_schema.status_code == 400
+    err_schema = ErrorResponse.model_validate(res_schema.json())
+    assert err_schema.error_type == "SchemaVersionError"
+    assert "Incompatible schema 2.0.0" in err_schema.detail
