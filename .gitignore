@@ -59,3 +59,5 @@ Thumbs.db
 # Node.js dependencies and build files
 node_modules/
 dist/
+# keep published mesh files
+!data/mesh/*.npz
