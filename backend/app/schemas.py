@@ -5,7 +5,28 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def _reject_bool_scalar(value: Any, field_name: str) -> Any:
+    """Reject boolean values before float coercion."""
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be numeric, not boolean")
+    return value
+
+
+def _reject_bool_sequence(values: Any, field_name: str) -> Any:
+    """Reject boolean entries in a list before float coercion."""
+    if isinstance(values, list) and any(isinstance(item, bool) for item in values):
+        raise ValueError(f"{field_name} values must be numeric, not boolean")
+    return values
+
+
+def _check_finite_float(value: float, field_name: str) -> float:
+    """Reject NaN or Inf floating-point values."""
+    if not math.isfinite(value):
+        raise ValueError(f"{field_name} must be finite")
+    return value
 
 
 def _validate_grid_axis_values(values: list[float], axis_name: str) -> list[float]:
@@ -48,17 +69,13 @@ class MaterialPropertiesRequest(BaseModel):
     @classmethod
     def reject_bool(cls, value: Any) -> Any:
         """Reject boolean values before float coercion."""
-        if isinstance(value, bool):
-            raise ValueError("Material property values must be numeric, not boolean")
-        return value
+        return _reject_bool_scalar(value, "Material property values")
 
     @field_validator("k_W_per_mK", "rho_kg_per_m3", "cp_J_per_kgK")
     @classmethod
     def check_finite(cls, value: float) -> float:
         """Reject non-finite floating-point values."""
-        if not math.isfinite(value):
-            raise ValueError("Material property values must be finite")
-        return value
+        return _check_finite_float(value, "Material property values")
 
 
 class FieldPredictionRequest(BaseModel):
@@ -86,9 +103,7 @@ class FieldPredictionRequest(BaseModel):
     @classmethod
     def reject_bool_items(cls, values: Any) -> Any:
         """Reject boolean coordinate entries before float coercion."""
-        if isinstance(values, list) and any(isinstance(item, bool) for item in values):
-            raise ValueError("Coordinate values must be numeric, not boolean")
-        return values
+        return _reject_bool_sequence(values, "Coordinate")
 
     @field_validator("x_m")
     @classmethod
@@ -171,3 +186,145 @@ class ErrorResponse(BaseModel):
 
     detail: str
     error_type: str
+
+
+class SensorObservationRecord(BaseModel):
+    """Single sparse sensor observation record in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x_m: float = Field(..., description="Spatial x coordinate in m")
+    y_m: float = Field(..., description="Spatial y coordinate in m")
+    t_s: float = Field(..., description="Time coordinate in s")
+    temperature_K: float = Field(..., gt=0.0, description="Observed temperature in K")
+    noise_std_K: float | None = Field(
+        default=None, ge=0.0, description="Optional observation noise std dev in K"
+    )
+
+    @field_validator("x_m", "y_m", "t_s", "temperature_K", "noise_std_K", mode="before")
+    @classmethod
+    def reject_bool(cls, value: Any) -> Any:
+        """Reject boolean values before float coercion."""
+        return _reject_bool_scalar(value, "Sensor observation fields")
+
+    @field_validator("x_m", "y_m", "t_s", "temperature_K", "noise_std_K")
+    @classmethod
+    def check_finite(cls, value: float | None) -> float | None:
+        """Reject non-finite floating-point values."""
+        if value is not None:
+            _check_finite_float(value, "Sensor observation fields")
+        return value
+
+
+class SensorJsonIngestionRequest(BaseModel):
+    """JSON sensor ingestion request supporting record-list or columnar SI payloads."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    observations: list[SensorObservationRecord] | None = Field(
+        default=None,
+        min_length=1,
+        description="List of sensor observation records in SI units",
+    )
+    x_m: list[float] | None = Field(default=None, min_length=1, description="x coordinates in m")
+    y_m: list[float] | None = Field(default=None, min_length=1, description="y coordinates in m")
+    t_s: list[float] | None = Field(default=None, min_length=1, description="time values in s")
+    temperature_K: list[float] | None = Field(
+        default=None, min_length=1, description="temperatures in K"
+    )
+    noise_std_K: float | list[float] | None = Field(
+        default=None, description="Optional scalar or per-observation noise std dev in K"
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional known SI material properties for the observation batch",
+    )
+
+    @field_validator("x_m", "y_m", "t_s", "temperature_K", mode="before")
+    @classmethod
+    def reject_bool_columns(cls, values: Any) -> Any:
+        """Reject boolean values inside columnar coordinate or temperature lists."""
+        return _reject_bool_sequence(values, "Sensor column")
+
+    @field_validator("noise_std_K", mode="before")
+    @classmethod
+    def reject_bool_noise(cls, value: Any) -> Any:
+        """Reject boolean noise values before float coercion."""
+        if isinstance(value, list):
+            return _reject_bool_sequence(value, "noise_std_K")
+        return _reject_bool_scalar(value, "noise_std_K")
+
+    @model_validator(mode="after")
+    def validate_layout(self) -> SensorJsonIngestionRequest:
+        """Require either 'observations' or all four columnar SI arrays, not both."""
+        column_names = ("x_m", "y_m", "t_s", "temperature_K")
+        present_cols = [name for name in column_names if getattr(self, name) is not None]
+        if self.observations is not None:
+            if present_cols:
+                raise ValueError("Provide either 'observations' or columnar arrays, not both")
+            return self
+        if len(present_cols) != len(column_names):
+            missing = [name for name in column_names if name not in present_cols]
+            raise ValueError(f"Provide 'observations' or all columnar fields (missing: {missing})")
+        return self
+
+
+class SensorCsvIngestionRequest(BaseModel):
+    """CSV sensor ingestion request payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    csv_content: str = Field(
+        ...,
+        min_length=1,
+        description="CSV text with x_m, y_m, t_s, temperature_K columns (and optional noise_std_K)",
+    )
+    noise_std_K: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Optional fallback scalar noise std dev in K when no CSV column is present",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional known SI material properties for the observation batch",
+    )
+
+    @field_validator("noise_std_K", mode="before")
+    @classmethod
+    def reject_bool_noise(cls, value: Any) -> Any:
+        """Reject boolean noise_std_K values."""
+        return _reject_bool_scalar(value, "noise_std_K")
+
+    @field_validator("noise_std_K")
+    @classmethod
+    def check_finite_noise(cls, value: float | None) -> float | None:
+        """Reject non-finite noise_std_K values."""
+        if value is not None:
+            _check_finite_float(value, "noise_std_K")
+        return value
+
+
+class SensorBatchSummaryResponse(BaseModel):
+    """Summary bounds and metadata for a validated ObservationBatch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    observation_count: int
+    x_range_m: list[float]
+    y_range_m: list[float]
+    t_range_s: list[float]
+    temperature_range_K: list[float]
+    has_noise_std: bool
+
+
+class SensorIngestionResponse(BaseModel):
+    """Validated sensor ingestion payload aligned with ObservationBatch and SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    source_format: Literal["csv", "json"]
+    observation_count: int
+    summary: SensorBatchSummaryResponse
+    observations: dict[str, list[float]]
+    units: dict[str, str]

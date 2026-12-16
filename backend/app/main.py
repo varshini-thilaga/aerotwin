@@ -15,9 +15,19 @@ from backend.app.schemas import (
     FieldPredictionRequest,
     FieldPredictionResponse,
     HealthResponse,
+    MaterialPropertiesRequest,
+    SensorCsvIngestionRequest,
+    SensorIngestionResponse,
+    SensorJsonIngestionRequest,
+)
+from backend.app.sensor_ingestion import (
+    parse_sensor_csv,
+    parse_sensor_json,
+    summarize_observation_batch,
 )
 from backend.inference import (
     EXPORT_FORMAT_VERSION,
+    INTERFACE_SCHEMA_VERSION,
     AeroTwinError,
     ConfigurationError,
     FieldGridSpec,
@@ -26,6 +36,20 @@ from backend.inference import (
     export_temperature_field_dict,
 )
 from backend.physics import MaterialProperties
+
+
+def _resolve_material(
+    override: MaterialPropertiesRequest | None,
+    default: MaterialProperties,
+) -> MaterialProperties:
+    """Build MaterialProperties from an optional API override or return the default."""
+    if override is None:
+        return default
+    return MaterialProperties(
+        k_W_per_mK=override.k_W_per_mK,
+        rho_kg_per_m3=override.rho_kg_per_m3,
+        cp_J_per_kgK=override.cp_J_per_kgK,
+    )
 
 
 def create_app() -> FastAPI:
@@ -124,15 +148,7 @@ def create_app() -> FastAPI:
             t_s=np.asarray(payload.t_s, dtype=np.float64),
             domain=runtime.conditions.domain,
         )
-        material = (
-            MaterialProperties(
-                k_W_per_mK=payload.material.k_W_per_mK,
-                rho_kg_per_m3=payload.material.rho_kg_per_m3,
-                cp_J_per_kgK=payload.material.cp_J_per_kgK,
-            )
-            if payload.material is not None
-            else runtime.material
-        )
+        material = _resolve_material(payload.material, runtime.material)
         field = runtime.engine.predict_field(
             grid,
             runtime.conditions,
@@ -141,6 +157,65 @@ def create_app() -> FastAPI:
             return_spread=payload.return_spread,
         )
         return export_temperature_field_dict(field)
+
+    @application.post(
+        "/api/v1/sensors/ingest/csv",
+        response_model=SensorIngestionResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["sensors"],
+    )
+    def ingest_sensors_csv(
+        payload: SensorCsvIngestionRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Parse and validate CSV sensor observations against the ObservationBatch contract."""
+        material = _resolve_material(payload.material, runtime.material)
+        batch = parse_sensor_csv(
+            payload.csv_content,
+            runtime.conditions,
+            known_material=material,
+            noise_std_K=payload.noise_std_K,
+        )
+        summary = summarize_observation_batch(batch)
+        return {
+            "schema_version": INTERFACE_SCHEMA_VERSION,
+            "source_format": "csv",
+            **summary,
+        }
+
+    @application.post(
+        "/api/v1/sensors/ingest/json",
+        response_model=SensorIngestionResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["sensors"],
+    )
+    def ingest_sensors_json(
+        payload: SensorJsonIngestionRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Parse and validate JSON sensor observations against the ObservationBatch contract."""
+        material = _resolve_material(payload.material, runtime.material)
+        raw_payload = payload.model_dump(exclude={"material"}, exclude_none=True)
+        batch = parse_sensor_json(
+            raw_payload,
+            runtime.conditions,
+            known_material=material,
+            noise_std_K=payload.noise_std_K,
+        )
+        summary = summarize_observation_batch(batch)
+        return {
+            "schema_version": INTERFACE_SCHEMA_VERSION,
+            "source_format": "json",
+            **summary,
+        }
 
     return application
 
