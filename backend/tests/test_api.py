@@ -12,7 +12,11 @@ from fastapi.testclient import TestClient
 
 from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
 from backend.app.main import app, create_app
-from backend.app.schemas import ErrorResponse, FieldPredictionResponse
+from backend.app.schemas import (
+    ErrorResponse,
+    FieldPredictionResponse,
+    SensorIngestionResponse,
+)
 from backend.inference import (
     EXPORT_FORMAT_VERSION,
     INTERFACE_SCHEMA_VERSION,
@@ -45,6 +49,8 @@ def test_openapi_schema_exposes_routes() -> None:
     spec = response.json()
     assert "/health" in spec["paths"]
     assert "/api/v1/predict/field" in spec["paths"]
+    assert "/api/v1/sensors/ingest/csv" in spec["paths"]
+    assert "/api/v1/sensors/ingest/json" in spec["paths"]
 
 
 def test_predict_field_matches_dummy_engine() -> None:
@@ -285,3 +291,75 @@ def test_error_handlers_for_configuration_and_schema_errors() -> None:
     err_schema = ErrorResponse.model_validate(res_schema.json())
     assert err_schema.error_type == "SchemaVersionError"
     assert "Incompatible schema 2.0.0" in err_schema.detail
+
+
+def test_sensor_ingest_csv_endpoint_valid_and_invalid() -> None:
+    """Verify POST /api/v1/sensors/ingest/csv validates CSV sensor observations."""
+    csv_payload = {
+        "csv_content": (
+            "x_m,y_m,t_s,temperature_K,noise_std_K\n"
+            "0.005,0.002,2.0,320.0,0.5\n"
+            "0.015,0.008,12.0,580.0,0.5\n"
+        )
+    }
+    response = client.post("/api/v1/sensors/ingest/csv", json=csv_payload)
+    assert response.status_code == 200
+    parsed = SensorIngestionResponse.model_validate(response.json())
+    assert parsed.source_format == "csv"
+    assert parsed.observation_count == 2
+    assert parsed.summary.has_noise_std is True
+    assert parsed.summary.temperature_range_K == [320.0, 580.0]
+    assert parsed.units["temperature_K"] == UNITS["temperature"]
+
+    bad_csv = {
+        "csv_content": "x_m,y_m,t_s,temperature_K\n0.05,0.002,2.0,320.0\n",
+    }
+    bad_res = client.post("/api/v1/sensors/ingest/csv", json=bad_csv)
+    assert bad_res.status_code == 422
+    err = ErrorResponse.model_validate(bad_res.json())
+    assert err.error_type == "ValidationError"
+
+
+def test_sensor_ingest_json_endpoint_valid_and_invalid() -> None:
+    """Verify POST /api/v1/sensors/ingest/json handles valid and invalid JSON payloads."""
+    record_payload = {
+        "observations": [
+            {"x_m": 0.004, "y_m": 0.002, "t_s": 4.0, "temperature_K": 350.0},
+            {"x_m": 0.012, "y_m": 0.006, "t_s": 16.0, "temperature_K": 710.0},
+        ],
+        "noise_std_K": 1.0,
+    }
+    res_records = client.post("/api/v1/sensors/ingest/json", json=record_payload)
+    assert res_records.status_code == 200
+    parsed = SensorIngestionResponse.model_validate(res_records.json())
+    assert parsed.source_format == "json"
+    assert parsed.observation_count == 2
+    assert parsed.observations["noise_std_K"] == [1.0, 1.0]
+
+    columnar_payload = {
+        "x_m": [0.004, 0.012],
+        "y_m": [0.002, 0.006],
+        "t_s": [4.0, 16.0],
+        "temperature_K": [350.0, 710.0],
+    }
+    res_col = client.post("/api/v1/sensors/ingest/json", json=columnar_payload)
+    assert res_col.status_code == 200
+    assert SensorIngestionResponse.model_validate(res_col.json()).summary.has_noise_std is False
+
+    bad_mixed = {
+        "observations": [{"x_m": 0.004, "y_m": 0.002, "t_s": 4.0, "temperature_K": 350.0}],
+        "x_m": [0.004],
+    }
+    res_mixed = client.post("/api/v1/sensors/ingest/json", json=bad_mixed)
+    assert res_mixed.status_code == 422
+    assert ErrorResponse.model_validate(res_mixed.json()).error_type == "RequestValidationError"
+
+    bad_temp = {
+        "x_m": [0.004],
+        "y_m": [0.002],
+        "t_s": [4.0],
+        "temperature_K": [-10.0],
+    }
+    res_temp = client.post("/api/v1/sensors/ingest/json", json=bad_temp)
+    assert res_temp.status_code == 422
+    assert ErrorResponse.model_validate(res_temp.json()).error_type == "ValidationError"
