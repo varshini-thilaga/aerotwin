@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,7 +18,11 @@ from backend.numerical import (
     analytical_1d_dirichlet_slab,
     compute_error_metrics,
     create_rectangular_mesh,
+    run_1d_robin_mesh_convergence,
+    run_1d_robin_timestep_convergence,
     run_1d_robin_validation,
+    run_2d_mms_spatial_convergence,
+    run_default_ramped_benchmark,
     summarize_mesh,
     validate_mesh,
 )
@@ -217,3 +222,75 @@ def test_invalid_mesh_and_solver_parameters() -> None:
     ).with_boundaries({"all": lambda x: x[0] >= 0.0})
     with pytest.raises(ValidationError):
         validate_mesh(bad_mesh)
+
+
+def test_2d_mms_spatial_second_order_convergence() -> None:
+    """Verify P1 Galerkin FEM achieves O(h^2) spatial convergence on 2D Robin+Neumann MMS."""
+    rows = run_2d_mms_spatial_convergence(
+        resolutions=((11, 6), (21, 11), (41, 21)),
+        dt_s=0.1,
+        t_max_s=2.0,
+    )
+    assert rows[1]["observed_l2_spatial_order"] == pytest.approx(2.0, abs=0.08)
+    assert rows[2]["observed_l2_spatial_order"] == pytest.approx(2.0, abs=0.05)
+    for row in rows:
+        assert row["energy_relative_residual"] < 1e-12
+
+
+def test_1d_mesh_and_timestep_convergence_studies() -> None:
+    """Verify monotonic mesh error reduction and O(dt) Backward Euler temporal order."""
+    mesh_rows = run_1d_robin_mesh_convergence(
+        resolutions=((11, 11), (21, 21), (41, 41)),
+        dt_s=0.05,
+        t_max_s=10.0,
+    )
+    assert (
+        mesh_rows[2]["overall_rmse_K"]
+        < mesh_rows[1]["overall_rmse_K"]
+        < mesh_rows[0]["overall_rmse_K"]
+    )
+    assert mesh_rows[2]["final_max_abs_error_K"] < mesh_rows[1]["final_max_abs_error_K"]
+
+    dt_rows = run_1d_robin_timestep_convergence(
+        dts_s=(0.4, 0.2, 0.1),
+        mesh_spec=RectangularMeshSpec(Lx_m=0.02, Ly_m=0.01, nx=9, ny=61),
+        t_max_s=10.0,
+    )
+    assert 0.85 <= dt_rows[1]["observed_temporal_order"] <= 1.10
+    assert 0.85 <= dt_rows[2]["observed_temporal_order"] <= 1.10
+
+
+def test_default_ramped_benchmark_and_variable_k_neumann_energy_balance() -> None:
+    """Verify default YAML ramped case and energy conservation with k(x,y) and q_out != 0."""
+    cfg_path = (
+        Path(__file__).resolve().parents[2]
+        / "experiments"
+        / "configurations"
+        / "default_thermal.yaml"
+    )
+    sol, summary = run_default_ramped_benchmark(
+        config_path=cfg_path,
+        mesh_spec=RectangularMeshSpec(Lx_m=0.02, Ly_m=0.01, nx=21, ny=21),
+        run_config=FEMRunConfig(dt_s=0.2, t_max_s=20.0),
+    )
+    assert np.all(np.isfinite(sol.temperature_K))
+    assert summary["final_temp_max_K"] > summary["final_temp_min_K"] > 300.0
+    assert summary["energy_balance"]["relative_residual"] < 1e-10
+
+    # Spatially varying conductivity + non-zero outward Neumann flux
+    spec = RectangularMeshSpec(Lx_m=0.02, Ly_m=0.01, nx=13, ny=7)
+    mesh = create_rectangular_mesh(spec)
+    mat = MaterialProperties()
+    cond_neu = ThermalConditions(
+        right_wall=BoundarySpec(bc_type=BoundaryConditionType.NEUMANN, q_out_W_per_m2=2000.0),
+    )
+    sol_var = FEMHeatSolver().solve(
+        mesh,
+        mat,
+        cond_neu,
+        run_config=FEMRunConfig(dt_s=0.5, t_max_s=10.0),
+        k_fn=lambda x, y: mat.k_W_per_mK * (1.0 + 0.5 * x / spec.Lx_m) + 0.0 * y,
+    )
+    assert sol_var.energy_balance is not None
+    assert sol_var.energy_balance.cumulative_conductive_loss_J_per_m[-1] > 0.0
+    assert sol_var.energy_balance.relative_residual < 1e-10

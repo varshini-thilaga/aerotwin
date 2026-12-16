@@ -1,0 +1,335 @@
+{
+  "primary_1d_robin_validation": {
+    "benchmark": "1d_robin_transient_slab_fourier_series",
+    "git_hash": "1c205fc86b91d0a5d1bef259c8dad2d3444145b5",
+    "mesh": {
+      "n_nodes": 1681,
+      "n_elements": 3200,
+      "h_min_m": 0.0002499999999999985,
+      "h_max_m": 0.000559016994374948,
+      "domain_area_m2": 0.00020000000000000004,
+      "boundary_facet_counts": {
+        "left": 40,
+        "right": 40,
+        "bottom": 40,
+        "top": 40
+      },
+      "x_bounds_m": [
+        0.0,
+        0.02
+      ],
+      "y_bounds_m": [
+        0.0,
+        0.01
+      ],
+      "element_type": "TriP1"
+    },
+    "solver_metadata": {
+      "method": "P1_Galerkin_FEM_Backward_Euler",
+      "dtype": "float64",
+      "dt_s": 0.05,
+      "t_max_s": 20.0,
+      "n_steps": 400,
+      "n_dofs": 1681,
+      "mesh_fourier_number": 3.902439024390291,
+      "wall_time_s": 3.0618325999998888,
+      "skfem_version": "12.0.2",
+      "scipy_version": "1.18.1",
+      "numpy_version": "2.5.5",
+      "accuracy_note": "Backward Euler is L-stable (unconditionally stable for linear SPD systems) but first-order accurate O(dt) in time and second-order O(h^2) in L2 space."
+    },
+    "overall_metrics": {
+      "mae_K": 0.16490270960308687,
+      "rmse_K": 0.21287884683291655,
+      "max_abs_error_K": 4.533332491291901,
+      "relative_l2_error": 0.00041016322409465305,
+      "scaled_relative_l2_error": 0.0008944154058544483
+    },
+    "final_time_metrics": {
+      "mae_K": 0.16563898557100878,
+      "rmse_K": 0.16651986378499922,
+      "max_abs_error_K": 0.2770025001337899,
+      "relative_l2_error": 0.0002448071984957752,
+      "scaled_relative_l2_error": 0.00043636471318635477
+    },
+    "energy_balance": {
+      "final_stored_energy_change_J_per_m": 309661.26231159375,
+      "final_cumulative_convective_loss_J_per_m": -309661.26231164543,
+      "max_abs_residual_J_per_m": 5.168840289115906e-08,
+      "relative_residual": 1.6691917647464557e-13
+    },
+    "saved_plots": [
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\rectangular_mesh.png",
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\initial_temperature_field.png",
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\temperature_fields_evolution.png",
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\fem_vs_analytical_1d.png",
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\error_distribution_1d.png",
+      "E:\\AeroTwin\\experiments\\figures\\day5_fem\\energy_balance_history.png"
+    ]
+  },
+  "mms_2d_spatial_convergence": [
+    {
+      "nx": 11,
+      "ny": 6,
+      "n_nodes": 66,
+      "n_elements": 100,
+      "h_max_m": 0.0028284271247461914,
+      "h_min_m": 0.0019999999999999983,
+      "final_mae_K": 0.5673677181870126,
+      "final_rmse_K": 0.6976959612381408,
+      "final_max_abs_error_K": 2.518521702475141,
+      "final_scaled_rel_l2": 0.00353161680507996,
+      "continuous_l2_error_Km": 0.008822919801110711,
+      "continuous_rel_l2_error": 0.003160493696041649,
+      "energy_relative_residual": 1.1199756624613688e-15,
+      "wall_time_s": 0.1718817000000854
+    },
+    {
+      "nx": 21,
+      "ny": 11,
+      "n_nodes": 231,
+      "n_elements": 400,
+      "h_max_m": 0.0014142135623730963,
+      "h_min_m": 0.0009999999999999974,
+      "final_mae_K": 0.13790543597404786,
+      "final_rmse_K": 0.16739196686783395,
+      "final_max_abs_error_K": 0.7701088483355534,
+      "final_scaled_rel_l2": 0.0008466880255915303,
+      "continuous_l2_error_Km": 0.0022106347170830886,
+      "continuous_rel_l2_error": 0.0007906856849108076,
+      "energy_relative_residual": 1.3066383952715992e-15,
+      "wall_time_s": 0.16796599999997852,
+      "observed_l2_spatial_order": 1.9967955156835617,
+      "observed_rmse_spatial_order": 2.059368187632206
+    },
+    {
+      "nx": 41,
+      "ny": 21,
+      "n_nodes": 861,
+      "n_elements": 1600,
+      "h_max_m": 0.0007071067811865482,
+      "h_min_m": 0.000499999999999997,
+      "final_mae_K": 0.03373173642007475,
+      "final_rmse_K": 0.04058820335144199,
+      "final_max_abs_error_K": 0.22757140139628973,
+      "final_scaled_rel_l2": 0.00020524404540510512,
+      "continuous_l2_error_Km": 0.0005528848904647468,
+      "continuous_rel_l2_error": 0.00019767746450539722,
+      "energy_relative_residual": 9.146468820231028e-15,
+      "wall_time_s": 0.2115766000001713,
+      "observed_l2_spatial_order": 1.999409604865463,
+      "observed_rmse_spatial_order": 2.0440979094377605
+    },
+    {
+      "nx": 81,
+      "ny": 41,
+      "n_nodes": 3321,
+      "n_elements": 6400,
+      "h_max_m": 0.0003535533905932741,
+      "h_min_m": 0.00024999999999999675,
+      "final_mae_K": 0.008338397538829482,
+      "final_rmse_K": 0.009964811794420431,
+      "final_max_abs_error_K": 0.06558248641624687,
+      "final_scaled_rel_l2": 5.03839130224631e-05,
+      "continuous_l2_error_Km": 0.00013823003114558317,
+      "continuous_rel_l2_error": 4.941783343754428e-05,
+      "energy_relative_residual": 8.455817096067353e-14,
+      "wall_time_s": 0.36510869999983697,
+      "observed_l2_spatial_order": 1.99990806320095,
+      "observed_rmse_spatial_order": 2.0261460179087196
+    }
+  ],
+  "benchmark_1d_mesh_convergence": [
+    {
+      "nx": 11,
+      "ny": 11,
+      "n_nodes": 121,
+      "n_elements": 200,
+      "h_max_m": 0.002236067977499792,
+      "overall_mae_K": 0.3496832527817854,
+      "overall_rmse_K": 0.45950934662760096,
+      "overall_max_abs_error_K": 8.760709616849056,
+      "overall_scaled_rel_l2": 0.0019074393156071584,
+      "final_rmse_K": 0.33239372418188873,
+      "final_max_abs_error_K": 1.3221441287912512,
+      "energy_relative_residual": 9.581681368034686e-15,
+      "wall_time_s": 6.00854019999997
+    },
+    {
+      "nx": 21,
+      "ny": 21,
+      "n_nodes": 441,
+      "n_elements": 800,
+      "h_max_m": 0.001118033988749896,
+      "overall_mae_K": 0.11455982804591877,
+      "overall_rmse_K": 0.1489036078444362,
+      "overall_max_abs_error_K": 5.3431019604012135,
+      "overall_scaled_rel_l2": 0.0006231817776523003,
+      "final_rmse_K": 0.11512951531499364,
+      "final_max_abs_error_K": 0.44288039167372517,
+      "energy_relative_residual": 1.5972810891805889e-15,
+      "wall_time_s": 6.957958500000132
+    },
+    {
+      "nx": 41,
+      "ny": 41,
+      "n_nodes": 1681,
+      "n_elements": 3200,
+      "h_max_m": 0.000559016994374948,
+      "overall_mae_K": 0.07215576345653929,
+      "overall_rmse_K": 0.09339945686505241,
+      "overall_max_abs_error_K": 3.4872356541729914,
+      "overall_scaled_rel_l2": 0.00039250423080571147,
+      "final_rmse_K": 0.07322331242922533,
+      "final_max_abs_error_K": 0.17636516156949256,
+      "energy_relative_residual": 1.2027222426818686e-13,
+      "wall_time_s": 8.254866700000093
+    },
+    {
+      "nx": 81,
+      "ny": 81,
+      "n_nodes": 6561,
+      "n_elements": 12800,
+      "h_max_m": 0.000279508497187474,
+      "overall_mae_K": 0.064833382275922,
+      "overall_rmse_K": 0.08475051735942905,
+      "overall_max_abs_error_K": 2.682051030388152,
+      "overall_scaled_rel_l2": 0.0003568953434310536,
+      "final_rmse_K": 0.06511711375222949,
+      "final_max_abs_error_K": 0.09824821273616635,
+      "energy_relative_residual": 4.624904152414979e-13,
+      "wall_time_s": 14.821540399999776
+    }
+  ],
+  "benchmark_1d_timestep_convergence": [
+    {
+      "dt_s": 0.8,
+      "n_steps": 13,
+      "mesh_fourier_number": 249.75609756098206,
+      "overall_mae_K": 2.3573211811236447,
+      "overall_rmse_K": 3.143010173111724,
+      "overall_scaled_rel_l2": 0.022007053237485363,
+      "final_mae_K": 1.5288011606091412,
+      "final_rmse_K": 1.5773926721933755,
+      "final_max_abs_error_K": 2.0787104017877027,
+      "final_scaled_rel_l2": 0.007195404380202301,
+      "energy_relative_residual": 8.432833183388522e-13,
+      "wall_time_s": 0.1285478999998304
+    },
+    {
+      "dt_s": 0.4,
+      "n_steps": 25,
+      "mesh_fourier_number": 124.87804878049103,
+      "overall_mae_K": 1.3173163351856496,
+      "overall_rmse_K": 1.7673442222750537,
+      "overall_scaled_rel_l2": 0.012746151467261168,
+      "final_mae_K": 0.7842800305857396,
+      "final_rmse_K": 0.8041951653762784,
+      "final_max_abs_error_K": 1.0913487728373639,
+      "final_scaled_rel_l2": 0.0036684013546479876,
+      "energy_relative_residual": 1.845151785647676e-12,
+      "wall_time_s": 0.20827300000019022,
+      "observed_temporal_order": 0.97192427759011
+    },
+    {
+      "dt_s": 0.2,
+      "n_steps": 50,
+      "mesh_fourier_number": 62.439024390245514,
+      "overall_mae_K": 0.696938837626937,
+      "overall_rmse_K": 0.9470074960419762,
+      "overall_scaled_rel_l2": 0.006847897872621402,
+      "final_mae_K": 0.3946409809318934,
+      "final_rmse_K": 0.4042953964284604,
+      "final_max_abs_error_K": 0.6034598254128696,
+      "final_scaled_rel_l2": 0.0018442261826358607,
+      "energy_relative_residual": 1.6431895040723775e-12,
+      "wall_time_s": 0.394431799999893,
+      "observed_temporal_order": 0.9921358868014877
+    },
+    {
+      "dt_s": 0.1,
+      "n_steps": 100,
+      "mesh_fourier_number": 31.219512195122757,
+      "overall_mae_K": 0.3607579072639508,
+      "overall_rmse_K": 0.49724884348103776,
+      "overall_scaled_rel_l2": 0.003600395307713528,
+      "final_mae_K": 0.1995196153205569,
+      "final_rmse_K": 0.2060732377028388,
+      "final_max_abs_error_K": 0.3654558822445324,
+      "final_scaled_rel_l2": 0.000940019757507596,
+      "energy_relative_residual": 1.9228364180382997e-14,
+      "wall_time_s": 0.8249786000001222,
+      "observed_temporal_order": 0.9722526189576959
+    },
+    {
+      "dt_s": 0.05,
+      "n_steps": 200,
+      "mesh_fourier_number": 15.609756097561378,
+      "overall_mae_K": 0.18549718008503938,
+      "overall_rmse_K": 0.25908210973072004,
+      "overall_scaled_rel_l2": 0.0018771538247409857,
+      "final_mae_K": 0.10309941701004204,
+      "final_rmse_K": 0.10917049894020713,
+      "final_max_abs_error_K": 0.2479932598519099,
+      "final_scaled_rel_l2": 0.0004979900693788299,
+      "energy_relative_residual": 3.120628766992049e-13,
+      "wall_time_s": 1.5003827999998975,
+      "observed_temporal_order": 0.9165741067222832
+    }
+  ],
+  "default_ramped_benchmark": {
+    "case_name": "default_turbine_section_benchmark",
+    "mesh": {
+      "n_nodes": 1681,
+      "n_elements": 3200,
+      "h_min_m": 0.0002499999999999985,
+      "h_max_m": 0.000559016994374948,
+      "domain_area_m2": 0.00020000000000000004,
+      "boundary_facet_counts": {
+        "left": 40,
+        "right": 40,
+        "bottom": 40,
+        "top": 40
+      },
+      "x_bounds_m": [
+        0.0,
+        0.02
+      ],
+      "y_bounds_m": [
+        0.0,
+        0.01
+      ],
+      "element_type": "TriP1"
+    },
+    "solver_metadata": {
+      "method": "P1_Galerkin_FEM_Backward_Euler",
+      "dtype": "float64",
+      "dt_s": 0.05,
+      "t_max_s": 20.0,
+      "n_steps": 400,
+      "n_dofs": 1681,
+      "mesh_fourier_number": 3.902439024390291,
+      "wall_time_s": 3.5190631999998914,
+      "skfem_version": "12.0.2",
+      "scipy_version": "1.18.1",
+      "numpy_version": "2.5.5",
+      "accuracy_note": "Backward Euler is L-stable (unconditionally stable for linear SPD systems) but first-order accurate O(dt) in time and second-order O(h^2) in L2 space."
+    },
+    "initial_temp_min_K": 300.0,
+    "initial_temp_max_K": 300.0,
+    "final_temp_min_K": 427.3657739963849,
+    "final_temp_max_K": 630.8014848152634,
+    "final_temp_mean_K": 500.15216436899976,
+    "energy_balance": {
+      "final_stored_energy_change_J_per_m": 163531.7085084889,
+      "final_cumulative_convective_loss_J_per_m": -163531.70850852827,
+      "max_abs_residual_J_per_m": 3.93774826079607e-08,
+      "relative_residual": 2.4079417360155047e-13
+    }
+  },
+  "day5_convergence_plots": [
+    "E:\\AeroTwin\\experiments\\figures\\day5_fem\\mesh_convergence.png",
+    "E:\\AeroTwin\\experiments\\figures\\day5_fem\\timestep_convergence.png",
+    "E:\\AeroTwin\\experiments\\figures\\day5_fem\\default_benchmark_temperature.png"
+  ]
+}

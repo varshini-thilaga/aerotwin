@@ -1,8 +1,8 @@
 # AeroTwin Phase 1: 2D Rectangular P1 FEM Heat Solver
 
 - **Implementation:** [`backend/numerical/`](../backend/numerical/) (`mesh_utils.py`, `boundary_conditions.py`, `fem_solver.py`, `verification.py`)
-- **Reproducible Script:** [`run_day4_fem_validation.py`](../experiments/run_day4_fem_validation.py)
-- **Saved Results:** [`day4_fem_validation.json`](../experiments/results/day4_fem_validation.json)
+- **Reproducible Scripts:** [`run_day4_fem_validation.py`](../experiments/run_day4_fem_validation.py), [`run_day5_convergence.py`](../experiments/run_day5_convergence.py)
+- **Saved Results:** [`day4_fem_validation.json`](../experiments/results/day4_fem_validation.json), [`day5_fem_convergence.json`](../experiments/results/day5_fem_convergence.json)
 - **Precision & Stack:** `float64`, `scikit-fem==12.0.2`, `scipy==1.18.1`, `numpy==2.5.5`, `matplotlib==3.11.2`.
 
 ---
@@ -69,26 +69,64 @@ where $E(t^n) = \mathbf{1}^\top M \mathbf{T}^n$ is stored thermal energy ($\text
   - Cumulative convective heat loss: `-309,661.26 J/m`
   - Max absolute energy residual: `5.17e-8 J/m` (`relative_residual = 1.67e-13`)
 
-### 4.3 Temporal Refinement Study (`11 x 61` nodes, $t_{\max} = 10.0\text{ s}$)
+### 4.3 Temporal Refinement Study (`11 x 81` nodes, 1D Robin, $t_{\max} = 10.0\text{ s}$)
 
-| $\Delta t$ (s) | Final RMSE (K) | Final Max Error (K) | Overall Scaled Rel. $L_2$ | Observed Order |
-| :---: | :---: | :---: | :---: | :---: |
-| `0.4` | `0.8075` | `1.1368` | `1.277e-2` | — |
-| `0.2` | `0.4083` | `0.6487` | `6.870e-3` | `0.984` |
-| `0.1` | `0.2112` | `0.4107` | `3.623e-3` | `0.951` |
-| `0.05` | `0.1162` | `0.3043` | `1.904e-3` | `0.862` |
+From [`day5_fem_convergence.json`](../experiments/results/day5_fem_convergence.json):
+
+| $\Delta t$ (s) | Steps | Mesh $\text{Fo}$ | Final RMSE (K) | Final Max Error (K) | Overall Scaled Rel. $L_2$ | Observed Order |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `0.8` | `13` | `249.76` | `1.5774` | `2.0787` | `2.201e-2` | — |
+| `0.4` | `25` | `124.88` | `0.8042` | `1.0913` | `1.275e-2` | `0.972` |
+| `0.2` | `50` | `62.44` | `0.4043` | `0.6035` | `6.848e-3` | `0.992` |
+| `0.1` | `100` | `31.22` | `0.2061` | `0.3655` | `3.600e-3` | `0.972` |
+| `0.05` | `200` | `15.61` | `0.1092` | `0.2480` | `1.877e-3` | `0.917` |
+
+The observed order matches theoretical first-order $O(\Delta t)$ Backward Euler convergence and remains oscillation-free even at large mesh Fourier numbers ($\text{Fo}_{\Delta x} \approx 250$).
+
+### 4.4 2D Robin + Neumann MMS Spatial Mesh Convergence ($\Delta t = 0.1\text{ s}$, $t_{\max} = 2.0\text{ s}$)
+
+Using an exact-in-time 2D manufactured field $T(x,y,t) = T_0 + A (t/t_{\max})(1 + 0.5\cos(\pi x/L_x))\cos(\zeta_1 y/L_y)$ satisfying adiabatic walls at $x=0, L_x, y=0$ and Robin convection ($h_g = 1000\text{ W/(m}^2\cdot\text{K)}$, $T_\infty = T_0$) at $y=L_y$:
+
+| Resolution ($n_x \times n_y$) | Elements | $h_{\max}$ (mm) | Final RMSE (K) | Continuous Rel. $L_2(\Omega)$ | Observed $L_2$ Order | Energy Rel. Residual |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `11 x 6` | `100` | `2.828` | `0.6977` | `3.160e-3` | — | `1.12e-15` |
+| `21 x 11` | `400` | `1.414` | `0.1674` | `7.907e-4` | `1.997` | `1.31e-15` |
+| `41 x 21` | `1600` | `0.707` | `0.0406` | `1.977e-4` | `1.999` | `9.15e-15` |
+| `81 x 41` | `6400` | `0.354` | `0.0100` | `4.942e-5` | `2.000` | `8.46e-14` |
+
+The observed $L_2(\Omega)$ convergence order is $2.00$, matching theoretical $P_1$ Galerkin FEM accuracy.
+
+### 4.5 1D Robin Benchmark Mesh Refinement ($\Delta t = 0.02\text{ s}$, $t_{\max} = 20.0\text{ s}$)
+
+| Resolution ($n_x \times n_y$) | Elements | $h_{\max}$ (mm) | Overall RMSE (K) | Final Max Error (K) | Overall Scaled Rel. $L_2$ |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `11 x 11` | `200` | `2.236` | `0.4595` | `1.3221` | `1.907e-3` |
+| `21 x 21` | `800` | `1.118` | `0.1489` | `0.4429` | `6.232e-4` |
+| `41 x 41` | `3200` | `0.559` | `0.0934` | `0.1764` | `3.925e-4` |
+| `81 x 81` | `12800` | `0.280` | `0.0848` | `0.0982` | `3.569e-4` |
+
+As $h \to h/2$, spatial error drops monotonically until reaching the $\sim 0.08\text{ K}$ Backward Euler temporal floor at $\Delta t = 0.02\text{ s}$.
+
+### 4.6 Approved Default Ramped Turbine-Section Benchmark (`41 x 41`, $\Delta t = 0.05\text{ s}$, $t \in [0, 20\text{ s}]$)
+
+Configured by [`default_thermal.yaml`](../experiments/configurations/default_thermal.yaml) ($T_0 = 300\text{ K}$, top gas smoothly ramped to $1400\text{ K}$ with $h_g = 1000\text{ W/(m}^2\cdot\text{K)}$, bottom cooling wall at $T_{\text{cool}} = 300\text{ K}$ with $h_c = 500\text{ W/(m}^2\cdot\text{K)}$, $Q = 0$):
+- Final temperature range ($t = 20\text{ s}$): `T_min = 427.37 K` (cooling side), `T_max = 630.80 K` (gas side), `T_mean = 500.15 K`.
+- Energy balance: stored energy change `+163,531.71 J/m`, net convective input `+163,531.71 J/m`, max residual `3.94e-8 J/m` (`relative_residual = 2.41e-13`).
 
 ---
 
 ## 5. Saved Plots
 
-Generated under `experiments/figures/day4_fem/`:
-- [`rectangular_mesh.png`](../experiments/figures/day4_fem/rectangular_mesh.png)
-- [`initial_temperature_field.png`](../experiments/figures/day4_fem/initial_temperature_field.png)
-- [`temperature_fields_evolution.png`](../experiments/figures/day4_fem/temperature_fields_evolution.png)
-- [`fem_vs_analytical_1d.png`](../experiments/figures/day4_fem/fem_vs_analytical_1d.png)
-- [`error_distribution_1d.png`](../experiments/figures/day4_fem/error_distribution_1d.png)
-- [`energy_balance_history.png`](../experiments/figures/day4_fem/energy_balance_history.png)
+Generated under `experiments/figures/day5_fem/` (and Day 4 plots under `experiments/figures/day4_fem/`):
+- [`rectangular_mesh.png`](../experiments/figures/day5_fem/rectangular_mesh.png)
+- [`initial_temperature_field.png`](../experiments/figures/day5_fem/initial_temperature_field.png)
+- [`temperature_fields_evolution.png`](../experiments/figures/day5_fem/temperature_fields_evolution.png)
+- [`default_benchmark_temperature.png`](../experiments/figures/day5_fem/default_benchmark_temperature.png)
+- [`fem_vs_analytical_1d.png`](../experiments/figures/day5_fem/fem_vs_analytical_1d.png)
+- [`error_distribution_1d.png`](../experiments/figures/day5_fem/error_distribution_1d.png)
+- [`mesh_convergence.png`](../experiments/figures/day5_fem/mesh_convergence.png)
+- [`timestep_convergence.png`](../experiments/figures/day5_fem/timestep_convergence.png)
+- [`energy_balance_history.png`](../experiments/figures/day5_fem/energy_balance_history.png)
 
 ---
 
