@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
+from backend.app.database import get_session_factory
 from backend.inference import DummyThermalEngine, ModelMetadata, ScientificEngine
 from backend.physics import MaterialProperties, ReferenceScales, ThermalConditions
 
@@ -36,3 +40,13 @@ def get_scientific_runtime() -> ScientificRuntime:
         material=material,
         reference_scales=scales,
     )
+
+
+def get_db_session() -> Iterator[Session]:
+    """Yield a SQLAlchemy database session and close it when the request finishes."""
+    session_factory = get_session_factory()
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.close()

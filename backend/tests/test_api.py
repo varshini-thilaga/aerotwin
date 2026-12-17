@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,11 +11,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
+from backend.app.database import create_db_engine, create_session_factory, init_db
+from backend.app.dependencies import ScientificRuntime, get_db_session, get_scientific_runtime
 from backend.app.main import app, create_app
 from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
+    SensorBatchListResponse,
     SensorIngestionResponse,
 )
 from backend.inference import (
@@ -28,6 +31,29 @@ from backend.inference import (
 from backend.physics import UNITS
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def isolated_api_database(tmp_path: Path) -> Iterator[None]:
+    """Use an isolated temporary SQLite database for every API test."""
+    db_path = tmp_path / "api_test.db"
+    engine = create_db_engine(f"sqlite:///{db_path.as_posix()}")
+    init_db(engine)
+    session_factory = create_session_factory(engine)
+
+    def _override_db() -> Iterator[Any]:
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_db
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        engine.dispose()
 
 
 def test_health_endpoint() -> None:
@@ -51,6 +77,8 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/api/v1/predict/field" in spec["paths"]
     assert "/api/v1/sensors/ingest/csv" in spec["paths"]
     assert "/api/v1/sensors/ingest/json" in spec["paths"]
+    assert "/api/v1/sensors/batches" in spec["paths"]
+    assert "/api/v1/sensors/batches/{batch_id}" in spec["paths"]
 
 
 def test_predict_field_matches_dummy_engine() -> None:
@@ -363,3 +391,56 @@ def test_sensor_ingest_json_endpoint_valid_and_invalid() -> None:
     res_temp = client.post("/api/v1/sensors/ingest/json", json=bad_temp)
     assert res_temp.status_code == 422
     assert ErrorResponse.model_validate(res_temp.json()).error_type == "ValidationError"
+
+
+def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
+    """Verify ingested CSV/JSON batches persist to SQLite and can be listed and fetched."""
+    csv_res = client.post(
+        "/api/v1/sensors/ingest/csv",
+        json={
+            "csv_content": (
+                "x_m,y_m,t_s,temperature_K,noise_std_K\n"
+                "0.005,0.002,2.0,320.0,0.5\n"
+                "0.015,0.008,12.0,580.0,0.8\n"
+            ),
+            "label": "csv_batch",
+        },
+    )
+    assert csv_res.status_code == 200
+    csv_body = SensorIngestionResponse.model_validate(csv_res.json())
+    assert csv_body.batch_id is not None
+    assert csv_body.label == "csv_batch"
+
+    dry_run_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "x_m": [0.004, 0.012],
+            "y_m": [0.002, 0.006],
+            "t_s": [4.0, 16.0],
+            "temperature_K": [350.0, 710.0],
+            "persist": False,
+        },
+    )
+    assert dry_run_res.status_code == 200
+    dry_run_body = SensorIngestionResponse.model_validate(dry_run_res.json())
+    assert dry_run_body.batch_id is None
+
+    list_res = client.get("/api/v1/sensors/batches")
+    assert list_res.status_code == 200
+    batch_list = SensorBatchListResponse.model_validate(list_res.json())
+    assert len(batch_list.batches) == 1
+    assert batch_list.batches[0].batch_id == csv_body.batch_id
+    assert batch_list.batches[0].label == "csv_batch"
+
+    detail_res = client.get(f"/api/v1/sensors/batches/{csv_body.batch_id}")
+    assert detail_res.status_code == 200
+    detail = SensorIngestionResponse.model_validate(detail_res.json())
+    assert detail.batch_id == csv_body.batch_id
+    assert detail.observation_count == 2
+    assert detail.observations["temperature_K"] == [320.0, 580.0]
+    assert detail.observations["noise_std_K"] == [0.5, 0.8]
+
+    missing_res = client.get("/api/v1/sensors/batches/99999")
+    assert missing_res.status_code == 404
+    err = ErrorResponse.model_validate(missing_res.json())
+    assert err.error_type == "NotFoundError"

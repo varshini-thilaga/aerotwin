@@ -44,6 +44,11 @@ datasets/*
 .coverage
 htmlcov/
 
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
 # IDE
 .vscode/
 .idea/
