@@ -1,6 +1,6 @@
 # AeroTwin Phase 1: Scientific Verification Plan
 
-- **Current Status:** Physics unit tests, Day 4 1D analytical/energy verification, and Day 5 2D MMS spatial/temporal convergence benchmarks **Pass**. Blade-section cooling-hole geometry & PINN training remain **`PENDING`** (Day 6+).
+- **Current Status:** Physics unit tests, Day 4 1D analytical/energy verification, Day 5 2D MMS spatial/temporal convergence, and Day 6 multiply-connected cooling-hole convergence & Reference Dataset v1 pipeline **Pass**. PINN training remains **`PENDING`** (scheduled M4–M11).
 - **Principle:** Numerical reference solutions are compared against analytical benchmarks, manufactured solutions, and conservation laws before generating training datasets. No benchmark results are fabricated prior to running verified code.
 
 ---

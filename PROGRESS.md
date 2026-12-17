@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Last Updated:** 2026-12-16
+- **Last Updated:** 2026-12-17
 
 ---
 
@@ -24,31 +24,35 @@
 - Committed in `1c205fc` (`feat(fem): implement rectangular heat solver and analytical validation`).
 
 ### Day 5: Solver Verification, Mesh & Time-Step Convergence, and Energy Balance (`COMPLETE`)
-- **Improvements implemented in [`backend/numerical/verification.py`](backend/numerical/verification.py) & [`backend/numerical/__init__.py`](backend/numerical/__init__.py):**
-  - Added continuous $L_2(\Omega)$ FEM mass-matrix error metric (`compute_fem_l2_error`).
-  - Added exact-in-time 2D Robin+Neumann Method of Manufactured Solutions (`analytical_2d_mms_robin_solution`, `manufactured_2d_mms_robin_source`, `run_2d_mms_spatial_convergence`).
-  - Added systematic mesh refinement (`run_1d_robin_mesh_convergence`) and time-step refinement (`run_1d_robin_timestep_convergence`) runners.
-  - Added approved default ramped turbine-section benchmark runner (`run_default_ramped_benchmark`) and Day 5 convergence/field plot generator (`generate_day5_convergence_plots`).
-- **Measured Day 5 results ([`day5_fem_convergence.json`](experiments/results/day5_fem_convergence.json)):**
-  - **2D Robin+Neumann MMS spatial convergence (`11x6 -> 21x11 -> 41x21 -> 81x41`):** continuous rel. $L_2(\Omega)$ drops `3.160e-3 -> 7.907e-4 -> 1.977e-4 -> 4.942e-5` with observed $L_2$ orders **`1.997`**, **`1.999`**, **`2.000`** ($O(h^2)$) and energy residual $\le 8.46\times 10^{-14}$.
-  - **1D analytical Robin mesh convergence (`11x11 -> 81x81`, `dt=0.02 s`):** overall RMSE drops `0.4595 -> 0.1489 -> 0.0934 -> 0.0848 K` (reaching the `dt=0.02 s` temporal floor).
-  - **1D analytical Robin time-step convergence (`dt = 0.8 -> 0.4 -> 0.2 -> 0.1 -> 0.05 s`, `11x81`):** final RMSE drops `1.5774 -> 0.8042 -> 0.4043 -> 0.2061 -> 0.1092 K` with observed temporal orders **`0.972`**, **`0.992`**, **`0.972`**, **`0.917`** ($O(\Delta t)$).
-  - **Default ramped turbine-section benchmark (`41x41`, `dt=0.05 s`, `t=20 s`):** `T_min = 427.37 K`, `T_max = 630.80 K`, `T_mean = 500.15 K`; stored energy change `+163,531.71 J/m`, energy relative residual `2.41e-13`.
-- **Visualizations saved under `experiments/figures/day5_fem/`:** 9 PNG plots (mesh, IC, 1D/default temperature fields, analytical vs FEM, error distribution, mesh convergence, timestep convergence, energy balance).
-- **Tests added in [`backend/tests/test_fem_solver.py`](backend/tests/test_fem_solver.py) & verified (`pytest -v`):**
-  - Added 3 Day 5 tests (`test_2d_mms_spatial_second_order_convergence`, `test_1d_mesh_and_timestep_convergence_studies`, `test_default_ramped_benchmark_and_variable_k_neumann_energy_balance`).
-  - Full suite: `34 passed` (`ruff check .` and `ruff format --check .` clean).
+- Committed in `fa1702b` (`feat(fem): improve solver verification and numerical convergence`).
+
+### Day 6: Blade-Section Multiply-Connected FEM & Reference Dataset v1 (`COMPLETE`)
+- **Person 3 mesh contract inspection:**
+  - Confirmed `data/mesh/blade_v1.npz` and `docs/mesh_contract.md` exist on remote branch `origin/Pasupuleti-Lakshmi-Sowmya-sri` (not yet merged into `main` or `varshini-C-R`).
+  - Verified read-only compatibility of our loader and FEM solver against `blade_v1.npz` in scratch (`509` nodes, `765` triangles, 4 cooling holes, `energy_rel_res = 8.49e-15`, zero node reordering).
+  - Built a clearly labeled synthetic 2-hole fixture (`create_synthetic_holed_mesh_fixture`) in `varshini-C-R` matching Person 3's exact `.npz` schema and boundary tags.
+- **Files created/modified:**
+  - [`backend/numerical/mesh_utils.py`](backend/numerical/mesh_utils.py): added `BladeMeshData`, `blade_mesh_data_to_skfem`, `load_blade_mesh_npz`, `save_blade_mesh_npz`, `create_synthetic_holed_mesh_fixture`, `is_outer_boundary_tag`, `is_cooling_boundary_tag`.
+  - [`backend/numerical/boundary_conditions.py`](backend/numerical/boundary_conditions.py): mapped outer tags (`pressure_side`, `suction_side`, `leading_edge`, `trailing_edge`, `outer`) to `top_outer` (`h_g * h_scale`) and cooling tags (`hole_*`, `cooling_hole`) to `bottom_cooling` (`h_c`).
+  - [`backend/numerical/verification.py`](backend/numerical/verification.py) & [`backend/numerical/__init__.py`](backend/numerical/__init__.py): added `common_interior_points`, `run_blade_mesh_convergence`, `run_blade_timestep_convergence`, `generate_day6_blade_plots`.
+  - [`backend/data/generate_reference.py`](backend/data/generate_reference.py), [`backend/data/__init__.py`](backend/data/__init__.py), [`data_gen/generate_reference.py`](data_gen/generate_reference.py), [`data_gen/__init__.py`](data_gen/__init__.py), [`reference/README.md`](reference/README.md), [`.gitignore`](.gitignore): implemented Reference Dataset v1 pipeline with `[nt, nn]` `float64` fields, SHA-256 `config_hash`, seed, and companion JSON manifests.
+  - [`experiments/run_day6_blade_and_reference.py`](experiments/run_day6_blade_and_reference.py), [`experiments/results/day6_blade_validation.json`](experiments/results/day6_blade_validation.json), and 8 plots under `experiments/figures/day6_blade/`.
+  - [`backend/tests/test_blade_solver.py`](backend/tests/test_blade_solver.py) & [`backend/tests/test_reference_data.py`](backend/tests/test_reference_data.py).
+  - [`docs/fem_solver.md`](docs/fem_solver.md) & [`docs/verification_plan.md`](docs/verification_plan.md).
+- **Measured Day 6 results ([`day6_blade_validation.json`](experiments/results/day6_blade_validation.json)):**
+  - **Mesh convergence (synthetic 2-hole fixture, `1222` shared points, `dt = 0.25 s`, `t = 20 s`):** `coarse` (`297` nodes, `RMSE = 0.5829 K`) -> `medium` (`683` nodes, `RMSE = 0.2370 K`) -> `fine` (`1838` nodes, `RMSE = 0.0934 K`) vs `reference` (`3991` nodes); energy relative residual $\le 6.18 \times 10^{-14}$.
+  - **Time-step convergence (`1838` nodes, vs `dt_ref = 0.05 s`):** `dt = 1.0 -> 0.5 -> 0.25 -> 0.125 s` yields final RMSE `7.515 -> 3.613 -> 1.618 -> 0.609 K`.
+  - **Reference Dataset v1 (`reference_blade_fixture_nominal_v1.npz`):** `201` frames (`t in [0, 20 s]`) x `1838` nodes, `T in [300.0, 868.08] K`, `energy_balance_relative_residual = 3.77e-14`.
 
 ---
 
 ## Open Issues & Decisions Needed
 
-1. **External reference note:** "Section 11 of the AeroTwin solution document" is not stored in the repository; M1 interfaces remain verified and backward-compatible.
-2. **Pre-existing 0-byte file:** `docs/development_roadmap.md` remains untouched at 0 bytes (`docs/plan.md` holds the roadmap).
-3. **Blade-section mesh readiness:** `FEMHeatSolver` and `BoundaryConditionSet` already accept arbitrary `skfem.MeshTri` objects with `"outer"` and `"cooling_hole"` boundary names, ready for Day 6 blade-section / cooling-hole reference data and M3 synthetic dataset splits.
+1. **Person 3 `blade_v1.npz` merge timing:** `data/mesh/blade_v1.npz` is ready on `origin/Pasupuleti-Lakshmi-Sowmya-sri`; once merged to `main` / integrated, `data_gen.generate_reference --geometry blade_npz --mesh-npz data/mesh/blade_v1.npz` generates the official airfoil reference dataset with zero code changes.
+2. **Pre-existing 0-byte file:** `docs/development_roadmap.md` remains untouched at 0 bytes (`docs/plan.md` tracks the active roadmap).
 
 ---
 
-## Next Step (Day 6)
+## Next Step (Day 7)
 
-- **Synthetic Datasets, Splits & Blade-Section Geometry Prep (M3):** Build `backend/data/` for reproducible dense numerical reference fields, sparse noisy sensor datasets at multiple densities/noise levels, deterministic spatial-block / temporal-interpolation / temporal-extrapolation / parametric-OOD splits (stored before any training), training-only normalization statistics, and dataset manifests.
+- **Multi-Scenario Reference Datasets & Train/Validation/Test Splits (M3):** Generate Reference Dataset v1 across varied operating conditions ($h_{\text{scale}}, k, T_{\text{gas,peak}}, Q$), create sparse noisy sensor datasets at multiple densities and Gaussian noise levels, and build deterministic spatial-block, temporal-interpolation/extrapolation, and parametric-OOD splits with training-only normalization statistics before any ML training.

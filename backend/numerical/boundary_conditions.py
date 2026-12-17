@@ -12,6 +12,11 @@ import skfem as sf
 from numpy.typing import NDArray
 
 from backend.inference.errors import ConfigurationError, ValidationError
+from backend.numerical.mesh_utils import (
+    OUTER_BOUNDARY_TAGS,
+    is_cooling_boundary_tag,
+    is_outer_boundary_tag,
+)
 from backend.physics.types import BoundaryConditionType, BoundarySpec, ThermalConditions
 
 SpatialProfileFn = Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]]
@@ -22,7 +27,7 @@ class BoundaryConditionSet:
     """Mapping from mesh boundary names to physical boundary specifications."""
 
     boundaries: dict[str, BoundarySpec]
-    h_scale_targets: frozenset[str] = frozenset({"top", "outer", "outer_surface"})
+    h_scale_targets: frozenset[str] = OUTER_BOUNDARY_TAGS
     h_scale: float = 1.0
     h_g_profile: SpatialProfileFn | None = None
 
@@ -41,25 +46,27 @@ class BoundaryConditionSet:
         extra_boundaries: Mapping[str, BoundarySpec] | None = None,
         h_g_profile: SpatialProfileFn | None = None,
     ) -> BoundaryConditionSet:
-        """Build boundary mapping matching rectangular or cooling-hole mesh boundary names."""
-        defaults: dict[str, BoundarySpec] = {
-            "top": conditions.top_outer,
-            "outer": conditions.top_outer,
-            "outer_surface": conditions.top_outer,
-            "bottom": conditions.bottom_cooling,
-            "cooling_hole": conditions.bottom_cooling,
-            "cooling_walls": conditions.bottom_cooling,
-            "left": conditions.left_wall,
-            "right": conditions.right_wall,
-        }
-        if extra_boundaries:
-            defaults.update(extra_boundaries)
+        """Build boundary mapping matching rectangular or turbine-blade cooling-hole tags."""
+        overrides = dict(extra_boundaries) if extra_boundaries else {}
+        active: dict[str, BoundarySpec] = {}
+        missing: list[str] = []
 
-        mesh_names = set(mesh.boundaries.keys())
-        missing = sorted(name for name in mesh_names if name not in defaults)
+        for name in sorted(mesh.boundaries.keys()):
+            if name in overrides:
+                active[name] = overrides[name]
+            elif is_outer_boundary_tag(name):
+                active[name] = conditions.top_outer
+            elif is_cooling_boundary_tag(name):
+                active[name] = conditions.bottom_cooling
+            elif name == "left":
+                active[name] = conditions.left_wall
+            elif name == "right":
+                active[name] = conditions.right_wall
+            else:
+                missing.append(name)
+
         if missing:
             raise ConfigurationError(f"Mesh boundaries {missing} have no assigned BoundarySpec")
-        active = {name: defaults[name] for name in sorted(mesh_names)}
         return cls(
             boundaries=active,
             h_scale=float(conditions.h_scale),

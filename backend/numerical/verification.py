@@ -21,7 +21,14 @@ import matplotlib.tri as mtri  # noqa: E402
 
 from backend.inference.errors import ValidationError  # noqa: E402
 from backend.numerical.fem_solver import FEMHeatSolver, FEMRunConfig, FEMSolution  # noqa: E402
-from backend.numerical.mesh_utils import RectangularMeshSpec, create_rectangular_mesh  # noqa: E402
+from backend.numerical.mesh_utils import (  # noqa: E402
+    BladeMeshData,
+    RectangularMeshSpec,
+    create_rectangular_mesh,
+    create_synthetic_holed_mesh_fixture,
+    is_cooling_boundary_tag,
+    is_outer_boundary_tag,
+)
 from backend.physics.types import (  # noqa: E402
     BoundaryConditionType,
     BoundarySpec,
@@ -862,5 +869,386 @@ def generate_day5_convergence_plots(
     fig.savefig(p_def, dpi=150, bbox_inches="tight")
     plt.close(fig)
     saved.append(p_def)
+
+    return saved
+
+
+def common_interior_points(
+    meshes: list[sf.MeshTri],
+    *,
+    n_grid_x: int = 41,
+    n_grid_y: int = 21,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Find deterministic Cartesian evaluation points lying strictly inside every mesh."""
+    x_min = max(float(np.min(m.p[0])) for m in meshes)
+    x_max = min(float(np.max(m.p[0])) for m in meshes)
+    y_min = max(float(np.min(m.p[1])) for m in meshes)
+    y_max = min(float(np.max(m.p[1])) for m in meshes)
+
+    xs = np.linspace(x_min + 1e-4, x_max - 1e-4, n_grid_x, dtype=np.float64)
+    ys = np.linspace(y_min + 1e-4, y_max - 1e-4, n_grid_y, dtype=np.float64)
+    gx, gy = np.meshgrid(xs, ys)
+    cand_x = gx.ravel()
+    cand_y = gy.ravel()
+
+    inside = np.ones(cand_x.shape[0], dtype=bool)
+    for m in meshes:
+        tf = mtri.Triangulation(m.p[0], m.p[1], m.t.T).get_trifinder()
+        inside &= tf(cand_x, cand_y) >= 0
+
+    if not np.any(inside):
+        raise ValidationError("No shared interior points found across provided meshes")
+    return cand_x[inside], cand_y[inside]
+
+
+def run_blade_mesh_convergence(
+    *,
+    conditions: ThermalConditions | None = None,
+    material: MaterialProperties | None = None,
+    h_targets_m: tuple[float, ...] = (0.0016, 0.0010, 0.0006, 0.0004),
+    labels: tuple[str, ...] = ("coarse", "medium", "fine", "reference"),
+    dt_s: float = 0.25,
+    t_max_s: float = 20.0,
+) -> tuple[list[dict[str, Any]], list[tuple[FEMSolution, BladeMeshData]]]:
+    """Run coarse -> medium -> fine -> reference convergence on synthetic holed blade fixture."""
+    cond = conditions or ThermalConditions()
+    mat = material or MaterialProperties()
+    solver = FEMHeatSolver()
+
+    solutions: list[tuple[FEMSolution, BladeMeshData]] = []
+    for h_val in h_targets_m:
+        mesh, mesh_data = create_synthetic_holed_mesh_fixture(h_target_m=h_val)
+        sol = solver.solve(
+            mesh,
+            mat,
+            cond,
+            run_config=FEMRunConfig(dt_s=dt_s, t_max_s=t_max_s, compute_energy_balance=True),
+        )
+        solutions.append((sol, mesh_data))
+
+    eval_x, eval_y = common_interior_points(
+        [s.mesh for s, _ in solutions], n_grid_x=51, n_grid_y=25
+    )
+    ref_sol, _ = solutions[-1]
+    T_ref_final = ref_sol.evaluate_at_points(eval_x, eval_y, time_index=-1)
+    T_eval_prev: NDArray[np.float64] | None = None
+
+    rows: list[dict[str, Any]] = []
+    for idx, ((sol, mesh_data), h_val, lbl) in enumerate(
+        zip(solutions, h_targets_m, labels, strict=True)
+    ):
+        T_eval = sol.evaluate_at_points(eval_x, eval_y, time_index=-1)
+        ref_metrics = compute_error_metrics(
+            T_eval, T_ref_final, T_offset_K=cond.initial_temperature_K
+        )
+        diff_prev: dict[str, float] | None = None
+        if T_eval_prev is not None:
+            diff_metrics = compute_error_metrics(
+                T_eval, T_eval_prev, T_offset_K=cond.initial_temperature_K
+            )
+            diff_prev = diff_metrics.to_dict()
+        T_eval_prev = T_eval
+        assert sol.energy_balance is not None
+        rows.append(
+            {
+                "label": lbl,
+                "h_target_m": float(h_val),
+                "n_nodes": sol.mesh_info.n_nodes,
+                "n_elements": sol.mesh_info.n_elements,
+                "h_min_m": sol.mesh_info.h_min_m,
+                "h_max_m": sol.mesh_info.h_max_m,
+                "n_eval_points": int(eval_x.size),
+                "is_synthetic_fixture": mesh_data.is_synthetic_fixture,
+                "final_temp_min_K": float(np.min(sol.temperature_K[-1])),
+                "final_temp_max_K": float(np.max(sol.temperature_K[-1])),
+                "final_temp_mean_K": float(np.mean(sol.temperature_K[-1])),
+                "vs_reference_metrics": ref_metrics.to_dict(),
+                "vs_previous_mesh_diff": diff_prev,
+                "energy_relative_residual": sol.energy_balance.relative_residual,
+                "wall_time_s": sol.solver_metadata["wall_time_s"],
+                "is_reference": idx == len(solutions) - 1,
+            }
+        )
+    return rows, solutions
+
+
+def run_blade_timestep_convergence(
+    *,
+    mesh: sf.MeshTri | None = None,
+    conditions: ThermalConditions | None = None,
+    material: MaterialProperties | None = None,
+    dts_s: tuple[float, ...] = (1.0, 0.5, 0.25, 0.125, 0.05),
+    t_max_s: float = 20.0,
+) -> list[dict[str, Any]]:
+    """Run Backward Euler time-step convergence on multiply-connected blade/holed mesh."""
+    if mesh is None:
+        mesh, _ = create_synthetic_holed_mesh_fixture(h_target_m=0.0008)
+    cond = conditions or ThermalConditions()
+    mat = material or MaterialProperties()
+    solver = FEMHeatSolver()
+
+    sols = [
+        solver.solve(
+            mesh,
+            mat,
+            cond,
+            run_config=FEMRunConfig(dt_s=dt, t_max_s=t_max_s, compute_energy_balance=True),
+        )
+        for dt in dts_s
+    ]
+    T_ref_final = sols[-1].temperature_K[-1]
+    rows: list[dict[str, Any]] = []
+    for idx, (dt, sol) in enumerate(zip(dts_s, sols, strict=True)):
+        metrics = compute_error_metrics(
+            sol.temperature_K[-1], T_ref_final, T_offset_K=cond.initial_temperature_K
+        )
+        diff_prev = (
+            compute_error_metrics(
+                sol.temperature_K[-1],
+                sols[idx - 1].temperature_K[-1],
+                T_offset_K=cond.initial_temperature_K,
+            ).to_dict()
+            if idx > 0
+            else None
+        )
+        assert sol.energy_balance is not None
+        rows.append(
+            {
+                "dt_s": float(dt),
+                "n_steps": sol.solver_metadata["n_steps"],
+                "mesh_fourier_number": sol.solver_metadata["mesh_fourier_number"],
+                "vs_finest_dt_metrics": metrics.to_dict(),
+                "vs_previous_dt_diff": diff_prev,
+                "energy_relative_residual": sol.energy_balance.relative_residual,
+                "wall_time_s": sol.solver_metadata["wall_time_s"],
+                "is_reference": idx == len(sols) - 1,
+            }
+        )
+    for idx in range(1, len(rows) - 1):
+        dt_ratio = rows[idx - 1]["dt_s"] / rows[idx]["dt_s"]
+        err_prev = rows[idx - 1]["vs_finest_dt_metrics"]["rmse_K"]
+        err_curr = rows[idx]["vs_finest_dt_metrics"]["rmse_K"]
+        if err_curr > 0.0:
+            rows[idx]["observed_temporal_order"] = math.log(err_prev / err_curr) / math.log(
+                dt_ratio
+            )
+    return rows
+
+
+def generate_day6_blade_plots(
+    *,
+    sol: FEMSolution,
+    mesh_data: BladeMeshData,
+    mesh_conv_rows: list[dict[str, Any]],
+    dt_conv_rows: list[dict[str, Any]],
+    output_dir: str | Path,
+) -> list[Path]:
+    """Generate all 8 Day 6 blade-section FEM and convergence visualizations."""
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    x_mm = sol.mesh.p[0] * 1e3
+    y_mm = sol.mesh.p[1] * 1e3
+    tri_mm = mtri.Triangulation(x_mm, y_mm, sol.mesh.t.T)
+
+    # 1. Multiply-connected blade/holed mesh
+    fig, ax = plt.subplots(figsize=(8.5, 3.6))
+    ax.triplot(tri_mm, color="steelblue", linewidth=0.55)
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (mm)")
+    ax.set_title(
+        f"Multiply-Connected Section Mesh ({sol.mesh_info.n_nodes} nodes, "
+        f"{sol.mesh_info.n_elements} elements)"
+    )
+    ax.set_aspect("equal")
+    p1 = out / "blade_mesh.png"
+    fig.tight_layout()
+    fig.savefig(p1, dpi=150)
+    plt.close(fig)
+    saved.append(p1)
+
+    # 2. Mesh with boundary tags
+    fig, ax = plt.subplots(figsize=(8.5, 3.8))
+    ax.triplot(tri_mm, color="lightgray", linewidth=0.4)
+    palette = plt.get_cmap("tab10")
+    unique_tags = sorted(set(int(t) for t in mesh_data.boundary_tags))
+    for c_idx, tag_id in enumerate(unique_tags):
+        tag_name = mesh_data.tag_names[tag_id]
+        mask = mesh_data.boundary_tags == tag_id
+        edges_sub = mesh_data.boundary_edges[mask]
+        color = palette(c_idx % 10)
+        for edge_i, (u, v) in enumerate(edges_sub):
+            ax.plot(
+                [x_mm[u], x_mm[v]],
+                [y_mm[u], y_mm[v]],
+                color=color,
+                linewidth=2.2,
+                label=tag_name if edge_i == 0 else None,
+            )
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (mm)")
+    ax.set_title("Mesh Boundary Tags (Outer Surfaces & Cooling Holes)")
+    ax.set_aspect("equal")
+    ax.legend(loc="upper right", fontsize=7.5, ncol=2)
+    p2 = out / "blade_mesh_boundary_tags.png"
+    fig.tight_layout()
+    fig.savefig(p2, dpi=150)
+    plt.close(fig)
+    saved.append(p2)
+
+    # 3. Cooling-hole boundary identification
+    fig, ax = plt.subplots(figsize=(8.5, 3.6))
+    ax.triplot(tri_mm, color="lightgray", linewidth=0.4)
+    outer_labeled = False
+    cool_labeled = False
+    for (u, v), tag_id in zip(mesh_data.boundary_edges, mesh_data.boundary_tags, strict=True):
+        tname = mesh_data.tag_names[int(tag_id)]
+        if is_cooling_boundary_tag(tname):
+            ax.plot(
+                [x_mm[u], x_mm[v]],
+                [y_mm[u], y_mm[v]],
+                color="tab:blue",
+                linewidth=2.5,
+                label="Cooling-hole wall (Robin h_c)" if not cool_labeled else None,
+            )
+            cool_labeled = True
+        elif is_outer_boundary_tag(tname):
+            ax.plot(
+                [x_mm[u], x_mm[v]],
+                [y_mm[u], y_mm[v]],
+                color="tab:red",
+                linewidth=2.0,
+                label="Outer gas surface (Robin h_g*h_scale)" if not outer_labeled else None,
+            )
+            outer_labeled = True
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (mm)")
+    ax.set_title("Identified Outer Gas vs. Cooling-Hole Convective Boundaries")
+    ax.set_aspect("equal")
+    ax.legend(loc="best", fontsize=8)
+    p3 = out / "cooling_hole_boundaries.png"
+    fig.tight_layout()
+    fig.savefig(p3, dpi=150)
+    plt.close(fig)
+    saved.append(p3)
+
+    # 4. Initial temperature distribution
+    fig, ax = plt.subplots(figsize=(8.5, 3.6))
+    cf0 = ax.tricontourf(tri_mm, sol.temperature_K[0], levels=16, cmap="inferno")
+    fig.colorbar(cf0, ax=ax, label="T (K)")
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (mm)")
+    ax.set_title("Initial Temperature Distribution T(x, y, t=0 s)")
+    ax.set_aspect("equal")
+    p4 = out / "blade_initial_temperature.png"
+    fig.tight_layout()
+    fig.savefig(p4, dpi=150)
+    plt.close(fig)
+    saved.append(p4)
+
+    # 5. Transient temperature heatmaps
+    idx_times = [
+        int(round(0.25 * (sol.t_s.size - 1))),
+        int(round(0.50 * (sol.t_s.size - 1))),
+        int(sol.t_s.size - 1),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(13.5, 3.5), sharey=True)
+    vmin = float(np.min(sol.temperature_K))
+    vmax = float(np.max(sol.temperature_K))
+    levels = np.linspace(vmin, vmax + 1e-6, 25)
+    for ax, idx in zip(axes, idx_times, strict=True):
+        cf = ax.tricontourf(tri_mm, sol.temperature_K[idx], levels=levels, cmap="inferno")
+        ax.set_title(f"t = {sol.t_s[idx]:.1f} s")
+        ax.set_xlabel("x (mm)")
+        ax.set_aspect("equal")
+    axes[0].set_ylabel("y (mm)")
+    fig.colorbar(cf, ax=axes, label="T (K)", shrink=0.85)
+    p5 = out / "blade_temperature_heatmaps.png"
+    fig.savefig(p5, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    saved.append(p5)
+
+    # 6. Temperature evolution at selected points (outer, mid-solid, near-hole)
+    outer_nodes = [
+        int(idx)
+        for idx, (u, _) in enumerate(mesh_data.boundary_edges)
+        if is_outer_boundary_tag(mesh_data.tag_names[int(mesh_data.boundary_tags[idx])])
+    ]
+    cool_nodes = [
+        int(idx)
+        for idx, (u, _) in enumerate(mesh_data.boundary_edges)
+        if is_cooling_boundary_tag(mesh_data.tag_names[int(mesh_data.boundary_tags[idx])])
+    ]
+    node_outer = int(mesh_data.boundary_edges[outer_nodes[0], 0]) if outer_nodes else 0
+    node_cool = int(mesh_data.boundary_edges[cool_nodes[0], 0]) if cool_nodes else 1
+    node_mid = int(np.argmin(np.hypot(x_mm - np.mean(x_mm), y_mm - np.mean(y_mm))))
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    for n_id, lbl in (
+        (node_outer, f"Outer surface ({x_mm[node_outer]:.1f}, {y_mm[node_outer]:.1f} mm)"),
+        (node_mid, f"Interior ({x_mm[node_mid]:.1f}, {y_mm[node_mid]:.1f} mm)"),
+        (node_cool, f"Cooling-hole wall ({x_mm[node_cool]:.1f}, {y_mm[node_cool]:.1f} mm)"),
+    ):
+        ax.plot(sol.t_s, sol.temperature_K[:, n_id], label=lbl)
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel("Temperature (K)")
+    ax.set_title("Transient Temperature Evolution at Selected Locations")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
+    p6 = out / "blade_temperature_evolution.png"
+    fig.tight_layout()
+    fig.savefig(p6, dpi=150)
+    plt.close(fig)
+    saved.append(p6)
+
+    # 7. Mesh convergence plot (excluding self-zero reference row)
+    non_ref_m = [r for r in mesh_conv_rows if not r["is_reference"]]
+    h_vals = np.array([r["h_max_m"] * 1e3 for r in non_ref_m], dtype=np.float64)
+    rmse_m = np.array([r["vs_reference_metrics"]["rmse_K"] for r in non_ref_m], dtype=np.float64)
+    l2_m = np.array(
+        [r["vs_reference_metrics"]["scaled_relative_l2_error"] for r in non_ref_m],
+        dtype=np.float64,
+    )
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.0))
+    ax1.loglog(h_vals, rmse_m, "o-", label="RMSE vs Reference Mesh (K)")
+    ax1.set_xlabel("Max Element Size h (mm)")
+    ax1.set_ylabel("RMSE (K)")
+    ax1.set_title("Multiply-Connected Section Mesh Convergence")
+    ax1.invert_xaxis()
+    ax1.grid(True, which="both", alpha=0.3)
+    ax1.legend()
+
+    ax2.loglog(h_vals, l2_m, "s-", color="tab:orange", label="Scaled Rel. L2 vs Reference")
+    ax2.set_xlabel("Max Element Size h (mm)")
+    ax2.set_ylabel("Scaled Relative L2")
+    ax2.set_title("Relative L2 vs Mesh Size")
+    ax2.invert_xaxis()
+    ax2.grid(True, which="both", alpha=0.3)
+    ax2.legend()
+    p7 = out / "blade_mesh_convergence.png"
+    fig.tight_layout()
+    fig.savefig(p7, dpi=150)
+    plt.close(fig)
+    saved.append(p7)
+
+    # 8. Time-step convergence plot (excluding self-zero reference row)
+    non_ref_dt = [r for r in dt_conv_rows if not r["is_reference"]]
+    dt_vals = np.array([r["dt_s"] for r in non_ref_dt], dtype=np.float64)
+    rmse_dt = np.array([r["vs_finest_dt_metrics"]["rmse_K"] for r in non_ref_dt], dtype=np.float64)
+    ref_slope = rmse_dt[0] * (dt_vals / dt_vals[0])
+    fig, ax = plt.subplots(figsize=(7.2, 4.2))
+    ax.loglog(dt_vals, rmse_dt, "o-", label="Final RMSE vs dt_ref=0.05 s")
+    ax.loglog(dt_vals, ref_slope, "k--", label=r"Reference $O(\Delta t)$ slope")
+    ax.set_xlabel("Time Step dt (s)")
+    ax.set_ylabel("Final RMSE (K)")
+    ax.set_title("Backward Euler Time-Step Convergence (Blade/Holed Section)")
+    ax.invert_xaxis()
+    ax.grid(True, which="both", alpha=0.3)
+    ax.legend()
+    p8 = out / "blade_timestep_convergence.png"
+    fig.tight_layout()
+    fig.savefig(p8, dpi=150)
+    plt.close(fig)
+    saved.append(p8)
 
     return saved

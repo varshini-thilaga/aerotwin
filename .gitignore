@@ -38,6 +38,9 @@ datasets/*
 !datasets/samples/
 !datasets/samples/**
 
+# Generated Reference Dataset v1 binary arrays (keep README and manifests)
+reference/*.npz
+
 # Testing & linting caches
 .pytest_cache/
 .ruff_cache/

@@ -132,6 +132,45 @@ Generated under `experiments/figures/day5_fem/` (and Day 4 plots under `experime
 
 ## 6. Known Limitations
 
-1. Idealized 2D rectangular domain only today (turbine-blade cooling-hole geometry scheduled Days 6–7).
-2. First-order $O(\Delta t)$ Backward Euler time stepping requires small $\Delta t$ for high transient accuracy near sudden boundary steps.
+1. Person 3's `data/mesh/blade_v1.npz` is currently published on remote branch `origin/Pasupuleti-Lakshmi-Sowmya-sri` (not yet merged into `main` or `varshini-C-R`); Day 6 verification in `varshini-C-R` therefore uses a clearly labeled synthetic multiply-connected 2-hole fixture in Person 3's exact `.npz` schema, while `load_blade_mesh_npz` was also verified read-only against `blade_v1.npz` (`509` nodes, `765` triangles, 4 cooling holes).
+2. First-order $O(\Delta t)$ Backward Euler time stepping requires small $\Delta t$ for high transient accuracy near rapid thermal ramps.
 3. Constant isotropic material properties in baseline solver runs (though spatially varying $k(x, y)$ matrix assembly is supported).
+
+---
+
+## 7. Blade-Section Multiply-Connected FEM & Reference Dataset v1 (Day 6)
+
+### 7.1 Person 3 Mesh Contract & Node-Order Preservation
+- [`load_blade_mesh_npz`](../backend/numerical/mesh_utils.py) loads `.npz` meshes matching Person 3's schema (`nodes` `[nn, 2]`, `triangles` `[nt, 3]`, `boundary_edges` `[ne, 2]`, `boundary_tags` `[ne]`, `tag_names`, `hole_centers`, `hole_radii`, `schema_version = "1.0"`).
+- Original node ordering is strictly preserved (`mesh.p == nodes.T`), ensuring `temperature_K[:, i]` always corresponds to `nodes[i]`.
+- [`BoundaryConditionSet`](../backend/numerical/boundary_conditions.py) maps outer tags (`pressure_side`, `suction_side`, `leading_edge`, `trailing_edge`, `outer`) to $-k \partial_n T = h_g(s)\, h_{\text{scale}}(T - T_{\text{gas}}(t))$ and cooling-hole tags (`hole_0 .. hole_N`, `cooling_hole`) to $-k \partial_n T = h_c(T - T_{\text{cool}})$.
+
+### 7.2 Synthetic 2-Hole Fixture Convergence Results ([`day6_blade_validation.json`](../experiments/results/day6_blade_validation.json))
+Using `default_thermal.yaml` ($T_0 = 300\text{ K}$, $T_{\text{gas,peak}} = 1400\text{ K}$ over $20\text{ s}$, $h_g = 1000$, $h_c = 500$, $T_{\text{cool}} = 300\text{ K}$, $Q = 0$) evaluated on `1222` shared interior points:
+
+**Mesh convergence ($\Delta t = 0.25\text{ s}$, $t = 20\text{ s}$):**
+
+| Resolution | Nodes | Triangles | $h_{\max}$ (mm) | RMSE vs Reference (K) | Scaled Rel. $L_2$ | Diff vs Prev (K) | Energy Rel. Res. | Wall Time (s) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `coarse` | `297` | `494` | `2.408` | `0.5829` | `1.644e-3` | — | `9.11e-15` | `0.347` |
+| `medium` | `683` | `1224` | `1.504` | `0.2370` | `6.686e-4` | `0.6005` | `1.43e-14` | `0.387` |
+| `fine` | `1838` | `3446` | `1.066` | `0.0934` | `2.635e-4` | `0.2308` | `4.67e-14` | `0.453` |
+| `reference` | `3991` | `7638` | `0.676` | `0.0000` | `0.0` | `0.0934` | `6.18e-14` | `0.647` |
+
+**Time-step convergence (`fine` mesh, `1838` nodes, vs $\Delta t_{\text{ref}} = 0.05\text{ s}$):**
+
+| $\Delta t$ (s) | Steps | Final RMSE (K) | Max Error (K) | Scaled Rel. $L_2$ | Observed Order | Wall Time (s) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `1.0` | `20` | `7.5145` | `9.6152` | `2.128e-2` | — | `0.125` |
+| `0.5` | `40` | `3.6126` | `4.6264` | `1.023e-2` | `1.057` | `0.226` |
+| `0.25` | `80` | `1.6177` | `2.0725` | `4.582e-3` | `1.159` | `0.441` |
+| `0.125` | `160` | `0.6089` | `0.7803` | `1.725e-3` | `1.410` | `0.845` |
+| `0.05` | `400` | `0.0000` | `0.0000` | `0.0` | — | `2.119` |
+
+*(Note: observed temporal order vs a finite `dt_ref = 0.05 s` exceeds 1.0 as `dt` approaches `dt_ref` because the remaining reference error is `(dt - dt_ref)`, not `dt`.)*
+
+### 7.3 Reference Dataset v1 Format (`data_gen/generate_reference.py`)
+- Saves `reference/reference_<case_name>_v1.npz` (git-ignored binary archive) + tracked `reference/reference_<case_name>_v1_manifest.json`.
+- Arrays: `t_s` `[nt]`, `temperature_K` `[nt, nn]` (`float64`), `nodes` `[nn, 2]`, `triangles`, `boundary_edges`, `boundary_tags`, `tag_names`, JSON metadata (`material_json`, `conditions_json`, `mesh_metadata_json`, `solver_metadata_json`), SHA-256 `config_hash`, `seed`, `is_numerical_reference=True`, `schema_version="1.0"`.
+- Generated default fixture dataset: `201` frames x `1838` nodes, `T in [300.0, 868.08] K`, `energy_balance_relative_residual = 3.77e-14`.
+- Day 6 plots saved under `experiments/figures/day6_blade/` (`blade_mesh.png`, `blade_mesh_boundary_tags.png`, `cooling_hole_boundaries.png`, `blade_initial_temperature.png`, `blade_temperature_heatmaps.png`, `blade_temperature_evolution.png`, `blade_mesh_convergence.png`, `blade_timestep_convergence.png`).

@@ -1,0 +1,256 @@
+{
+  "note": "Executed on clearly labeled synthetic multiply-connected holed fixture because Person 3's blade_v1.npz is on remote branch origin/Pasupuleti-Lakshmi-Sowmya-sri and not merged into varshini-C-R.",
+  "mesh_convergence": [
+    {
+      "label": "coarse",
+      "h_target_m": 0.0016,
+      "n_nodes": 297,
+      "n_elements": 494,
+      "h_min_m": 0.0007023251592580595,
+      "h_max_m": 0.00240831891575846,
+      "n_eval_points": 1222,
+      "is_synthetic_fixture": true,
+      "final_temp_min_K": 521.8732439392941,
+      "final_temp_max_K": 869.7664447798713,
+      "final_temp_mean_K": 647.5121511045998,
+      "vs_reference_metrics": {
+        "mae_K": 0.4627008475065676,
+        "rmse_K": 0.5828668689834888,
+        "max_abs_error_K": 1.9323858724985712,
+        "relative_l2_error": 0.0008960030321467343,
+        "scaled_relative_l2_error": 0.0016444069093281759
+      },
+      "vs_previous_mesh_diff": null,
+      "energy_relative_residual": 9.108617736913138e-15,
+      "wall_time_s": 0.3472292999995261,
+      "is_reference": false
+    },
+    {
+      "label": "medium",
+      "h_target_m": 0.001,
+      "n_nodes": 683,
+      "n_elements": 1224,
+      "h_min_m": 0.0005999999999999998,
+      "h_max_m": 0.0015040282739623308,
+      "n_eval_points": 1222,
+      "is_synthetic_fixture": true,
+      "final_temp_min_K": 520.831589687816,
+      "final_temp_max_K": 868.9986395238004,
+      "final_temp_mean_K": 648.0896932114862,
+      "vs_reference_metrics": {
+        "mae_K": 0.1800888306600632,
+        "rmse_K": 0.2369719245541584,
+        "max_abs_error_K": 1.0247607300211712,
+        "relative_l2_error": 0.00036428140666919224,
+        "scaled_relative_l2_error": 0.0006685545032491663
+      },
+      "vs_previous_mesh_diff": {
+        "mae_K": 0.4853403581812942,
+        "rmse_K": 0.6004932640238196,
+        "max_abs_error_K": 2.172078417340913,
+        "relative_l2_error": 0.0009229705496440526,
+        "scaled_relative_l2_error": 0.001693674176056726
+      },
+      "energy_relative_residual": 1.42823138509849e-14,
+      "wall_time_s": 0.38740099999995437,
+      "is_reference": false
+    },
+    {
+      "label": "fine",
+      "h_target_m": 0.0006,
+      "n_nodes": 1838,
+      "n_elements": 3446,
+      "h_min_m": 0.000384269026723902,
+      "h_max_m": 0.001065611989249458,
+      "n_eval_points": 1222,
+      "is_synthetic_fixture": true,
+      "final_temp_min_K": 520.935208808154,
+      "final_temp_max_K": 868.6981204456506,
+      "final_temp_mean_K": 645.8526042372118,
+      "vs_reference_metrics": {
+        "mae_K": 0.06921028617563438,
+        "rmse_K": 0.09341612635553499,
+        "max_abs_error_K": 0.3926063682012,
+        "relative_l2_error": 0.00014360248784072308,
+        "scaled_relative_l2_error": 0.0002635492456272499
+      },
+      "vs_previous_mesh_diff": {
+        "mae_K": 0.17860116416379038,
+        "rmse_K": 0.23075968031572863,
+        "max_abs_error_K": 0.7981585228274071,
+        "relative_l2_error": 0.00035476434862299547,
+        "scaled_relative_l2_error": 0.0006511299973966846
+      },
+      "energy_relative_residual": 4.6672021805954045e-14,
+      "wall_time_s": 0.45267169999897305,
+      "is_reference": false
+    },
+    {
+      "label": "reference",
+      "h_target_m": 0.0004,
+      "n_nodes": 3991,
+      "n_elements": 7638,
+      "h_min_m": 0.0002327859965612509,
+      "h_max_m": 0.0006755795780664926,
+      "n_eval_points": 1222,
+      "is_synthetic_fixture": true,
+      "final_temp_min_K": 520.9159260305893,
+      "final_temp_max_K": 868.6159492841477,
+      "final_temp_mean_K": 644.1713865808132,
+      "vs_reference_metrics": {
+        "mae_K": 0.0,
+        "rmse_K": 0.0,
+        "max_abs_error_K": 0.0,
+        "relative_l2_error": 0.0,
+        "scaled_relative_l2_error": 0.0
+      },
+      "vs_previous_mesh_diff": {
+        "mae_K": 0.06921028617563438,
+        "rmse_K": 0.09341612635553499,
+        "max_abs_error_K": 0.3926063682012,
+        "relative_l2_error": 0.0001436068300405734,
+        "scaled_relative_l2_error": 0.00026356201809393977
+      },
+      "energy_relative_residual": 6.178534513130943e-14,
+      "wall_time_s": 0.6472674999986339,
+      "is_reference": true
+    }
+  ],
+  "timestep_convergence": [
+    {
+      "dt_s": 1.0,
+      "n_steps": 20,
+      "mesh_fourier_number": 33.035081163621555,
+      "vs_finest_dt_metrics": {
+        "mae_K": 7.397469755401815,
+        "rmse_K": 7.514513876418382,
+        "max_abs_error_K": 9.615163918044573,
+        "relative_l2_error": 0.011578671073157808,
+        "scaled_relative_l2_error": 0.021284941390299548
+      },
+      "vs_previous_dt_diff": null,
+      "energy_relative_residual": 3.0097881453249236e-14,
+      "wall_time_s": 0.12458519999927375,
+      "is_reference": false
+    },
+    {
+      "dt_s": 0.5,
+      "n_steps": 40,
+      "mesh_fourier_number": 16.517540581810778,
+      "vs_finest_dt_metrics": {
+        "mae_K": 3.5557761711543536,
+        "rmse_K": 3.612581245423679,
+        "max_abs_error_K": 4.626355277251491,
+        "relative_l2_error": 0.0055664132974835,
+        "scaled_relative_l2_error": 0.010232675239025294
+      },
+      "vs_previous_dt_diff": {
+        "mae_K": 3.8416935842474618,
+        "rmse_K": 3.9019362614257944,
+        "max_abs_error_K": 4.988808640793081,
+        "relative_l2_error": 0.00594639361406785,
+        "scaled_relative_l2_error": 0.010839362779151986
+      },
+      "energy_relative_residual": 8.346941033886415e-14,
+      "wall_time_s": 0.22573620000002848,
+      "is_reference": false,
+      "observed_temporal_order": 1.0566497437806741
+    },
+    {
+      "dt_s": 0.25,
+      "n_steps": 80,
+      "mesh_fourier_number": 8.258770290905389,
+      "vs_finest_dt_metrics": {
+        "mae_K": 1.5921507952563143,
+        "rmse_K": 1.6177050519219291,
+        "max_abs_error_K": 2.072512262438977,
+        "relative_l2_error": 0.002492626269327927,
+        "scaled_relative_l2_error": 0.0045821669615921075
+      },
+      "vs_previous_dt_diff": {
+        "mae_K": 1.9636253758980389,
+        "rmse_K": 1.99487657332535,
+        "max_abs_error_K": 2.5538430148125144,
+        "relative_l2_error": 0.0030575137221429747,
+        "scaled_relative_l2_error": 0.005597714362729188
+      },
+      "energy_relative_residual": 4.6672021805954045e-14,
+      "wall_time_s": 0.44065340000088327,
+      "is_reference": false,
+      "observed_temporal_order": 1.1590814412122334
+    },
+    {
+      "dt_s": 0.125,
+      "n_steps": 160,
+      "mesh_fourier_number": 4.129385145452694,
+      "vs_finest_dt_metrics": {
+        "mae_K": 0.5993001921513839,
+        "rmse_K": 0.6089411539568872,
+        "max_abs_error_K": 0.7802968061679394,
+        "relative_l2_error": 0.0009382814963855667,
+        "scaled_relative_l2_error": 0.0017248323691021524
+      },
+      "vs_previous_dt_diff": {
+        "mae_K": 0.9928506031049306,
+        "rmse_K": 1.0087639295971003,
+        "max_abs_error_K": 1.2922154562710375,
+        "relative_l2_error": 0.0015506499055218791,
+        "scaled_relative_l2_error": 0.0028453252691994146
+      },
+      "energy_relative_residual": 4.708271716548421e-14,
+      "wall_time_s": 0.8450401000009151,
+      "is_reference": false,
+      "observed_temporal_order": 1.4095738696260491
+    },
+    {
+      "dt_s": 0.05,
+      "n_steps": 400,
+      "mesh_fourier_number": 1.6517540581810777,
+      "vs_finest_dt_metrics": {
+        "mae_K": 0.0,
+        "rmse_K": 0.0,
+        "max_abs_error_K": 0.0,
+        "relative_l2_error": 0.0,
+        "scaled_relative_l2_error": 0.0
+      },
+      "vs_previous_dt_diff": {
+        "mae_K": 0.5993001921513839,
+        "rmse_K": 0.6089411539568872,
+        "max_abs_error_K": 0.7802968061679394,
+        "relative_l2_error": 0.0009374407723089552,
+        "scaled_relative_l2_error": 0.0017220971959340118
+      },
+      "energy_relative_residual": 4.484258975287495e-14,
+      "wall_time_s": 2.118577400000504,
+      "is_reference": true
+    }
+  ],
+  "reference_dataset": {
+    "npz_path": "E:\\AeroTwin\\reference\\reference_blade_fixture_nominal_v1.npz",
+    "manifest_path": "E:\\AeroTwin\\reference\\reference_blade_fixture_nominal_v1_manifest.json",
+    "config_hash": "7eac3726bf14d4865d45ca5a29cfb78bae1a0cedae6731fa32a1ca2c49c6d801",
+    "n_frames": 201,
+    "n_nodes": 1838,
+    "temperature_shape": [
+      201,
+      1838
+    ],
+    "is_synthetic_fixture": true,
+    "temperature_stats_K": {
+      "min": 300.0,
+      "max": 868.0763455671452,
+      "final_mean": 644.6602876730326
+    },
+    "energy_balance_relative_residual": 3.768852167206673e-14
+  },
+  "generated_plots": [
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_mesh.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_mesh_boundary_tags.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\cooling_hole_boundaries.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_initial_temperature.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_temperature_heatmaps.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_temperature_evolution.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_mesh_convergence.png",
+    "E:\\AeroTwin\\experiments\\figures\\day6_blade\\blade_timestep_convergence.png"
+  ]
+}
