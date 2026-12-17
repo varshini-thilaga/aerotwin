@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
+import TimeSlider from "./components/TimeSlider";
 import { cssGradient, rangeOf } from "./components/Colormap";
 import type { BladeData, Layer } from "./types";
 
@@ -48,16 +49,6 @@ export default function App() {
             <option value="std">Uncertainty (std)</option>
           </select>
         </label>
-        <label className="grow">
-          Time {data.times[frame]!.toFixed(2)} s
-          <input
-            type="range"
-            min={0}
-            max={data.times.length - 1}
-            value={frame}
-            onChange={(e) => setFrame(Number(e.target.value))}
-          />
-        </label>
         <label className="check">
           <input type="checkbox" checked={extruded} onChange={(e) => setExtruded(e.target.checked)} />
           Extrude
@@ -67,6 +58,8 @@ export default function App() {
           Fixed colour range
         </label>
       </section>
+
+      <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
 
       <footer className="legend">
         <span>{range[0].toFixed(0)} {unit}</span>
