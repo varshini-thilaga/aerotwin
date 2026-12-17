@@ -255,14 +255,39 @@ class FisherIdentifiabilityResult:
     normalized_fim: NDArray[np.float64]
     eigenvalues: NDArray[np.float64]
     eigenvectors: NDArray[np.float64]
+    raw_eigenvalues: NDArray[np.float64]
+    raw_eigenvectors: NDArray[np.float64]
     condition_number: float
     effective_rank: int
     crlb_covariance: NDArray[np.float64] | None
     crlb_std: dict[str, float]
     crlb_relative_pct: dict[str, float]
     correlation_matrix: NDArray[np.float64] | None
+    pairwise_correlations: dict[str, float]
     is_identifiable: bool
     warnings: tuple[str, ...]
+
+    @property
+    def min_eigenvalue(self) -> float:
+        """Smallest normalized FIM eigenvalue (E-optimality)."""
+        return float(self.eigenvalues[0])
+
+    @property
+    def max_eigenvalue(self) -> float:
+        """Largest normalized FIM eigenvalue."""
+        return float(self.eigenvalues[-1])
+
+    def correlation_between(self, param_a: str, param_b: str) -> float | None:
+        """Return Cramér–Rao correlation between two parameters, or None if singular."""
+        if self.correlation_matrix is None:
+            return None
+        if param_a not in self.param_names or param_b not in self.param_names:
+            raise ValueError(
+                f"Parameters ({param_a!r}, {param_b!r}) must be in {self.param_names}"
+            )
+        idx_a = self.param_names.index(param_a)
+        idx_b = self.param_names.index(param_b)
+        return float(self.correlation_matrix[idx_a, idx_b])
 
     def to_sensitivity_dict(self) -> dict[str, Any]:
         """Serialize diagnostics in the format expected by ``ParameterEstimateResult``."""
@@ -272,11 +297,13 @@ class FisherIdentifiabilityResult:
             "fisher_condition_number": self.condition_number,
             "effective_rank": self.effective_rank,
             "normalized_eigenvalues": self.eigenvalues.tolist(),
+            "raw_eigenvalues": self.raw_eigenvalues.tolist(),
             "crlb_std": dict(self.crlb_std),
             "crlb_relative_pct": dict(self.crlb_relative_pct),
             "correlation_matrix": (
                 None if self.correlation_matrix is None else self.correlation_matrix.tolist()
             ),
+            "pairwise_correlations": dict(self.pairwise_correlations),
             "is_identifiable": self.is_identifiable,
         }
 
@@ -473,6 +500,9 @@ def compute_fisher_information(
     norm_fim = S_norm.T @ (inv_var[:, None] * S_norm)
     norm_fim = 0.5 * (norm_fim + norm_fim.T)
 
+    raw_eigvals, raw_eigvecs = np.linalg.eigh(fim)
+    raw_eigvals = np.maximum(raw_eigvals, 0.0)
+
     eigvals, eigvecs = np.linalg.eigh(norm_fim)
     eigvals = np.maximum(eigvals, 0.0)
     max_eig = float(np.max(eigvals))
@@ -487,6 +517,7 @@ def compute_fisher_information(
 
     crlb_cov: NDArray[np.float64] | None = None
     corr_matrix: NDArray[np.float64] | None = None
+    pairwise_corrs: dict[str, float] = {}
     if effective_rank == n_params and np.all(eigvals > 0.0):
         try:
             # Invert via normalized FIM for numerical stability across SI parameter scales.
@@ -500,6 +531,10 @@ def compute_fisher_information(
                 corr = np.where(denom > 0.0, crlb_cov / denom, 0.0)
             np.fill_diagonal(corr, 1.0)
             corr_matrix = corr
+            for i in range(n_params):
+                for j in range(i + 1, n_params):
+                    key = f"{sensitivity.param_names[i]}__{sensitivity.param_names[j]}"
+                    pairwise_corrs[key] = float(corr[i, j])
             crlb_std = {
                 name: float(stds[idx]) for idx, name in enumerate(sensitivity.param_names)
             }
@@ -512,6 +547,7 @@ def compute_fisher_information(
         except np.linalg.LinAlgError:
             crlb_cov = None
             corr_matrix = None
+            pairwise_corrs = {}
             crlb_std = {name: float("inf") for name in sensitivity.param_names}
             crlb_rel_pct = {name: float("inf") for name in sensitivity.param_names}
     else:
@@ -543,12 +579,15 @@ def compute_fisher_information(
         normalized_fim=norm_fim,
         eigenvalues=eigvals,
         eigenvectors=eigvecs,
+        raw_eigenvalues=raw_eigvals,
+        raw_eigenvectors=raw_eigvecs,
         condition_number=float(cond),
         effective_rank=effective_rank,
         crlb_covariance=crlb_cov,
         crlb_std=crlb_std,
         crlb_relative_pct=crlb_rel_pct,
         correlation_matrix=corr_matrix,
+        pairwise_correlations=pairwise_corrs,
         is_identifiable=is_identifiable,
         warnings=tuple(warnings),
     )
@@ -780,8 +819,37 @@ def analytical_robin_slab_temperature(
     return T_out
 
 
+def _build_aerotwin_material_and_conditions(
+    base_conditions: Any,
+    spec: ThermalProblemSpec,
+) -> tuple[Any, Any]:
+    """Construct AeroTwin MaterialProperties and ThermalConditions for a candidate spec."""
+    from backend.physics.types import BoundaryConditionType, MaterialProperties
+
+    material = MaterialProperties(
+        k_W_per_mK=spec.k_W_per_mK,
+        rho_kg_per_m3=spec.rho_kg_per_m3,
+        cp_J_per_kgK=spec.cp_J_per_kgK,
+    )
+    top_outer = base_conditions.top_outer
+    if top_outer.bc_type == BoundaryConditionType.ROBIN:
+        top_outer = replace(top_outer, h_W_per_m2K=spec.h_top_W_per_m2K)
+    bottom_cooling = base_conditions.bottom_cooling
+    if bottom_cooling.bc_type == BoundaryConditionType.ROBIN:
+        bottom_cooling = replace(bottom_cooling, h_W_per_m2K=spec.h_cool_W_per_m2K)
+
+    conditions = replace(
+        base_conditions,
+        h_scale=1.0,
+        nominal_heat_source_W_per_m3=spec.Q_W_per_m3,
+        top_outer=top_outer,
+        bottom_cooling=bottom_cooling,
+    )
+    return material, conditions
+
+
 def make_scientific_engine_forward(engine: Any, base_conditions: Any) -> ForwardModelFn:
-    """Wrap a ``ScientificEngine`` (e.g., future M2/M12 engine) as a ``ForwardModelFn``."""
+    """Wrap a ``ScientificEngine`` (e.g., M1/M12 engine) as a ``ForwardModelFn``."""
 
     def _forward(
         x_m: NDArray[np.float64],
@@ -789,28 +857,7 @@ def make_scientific_engine_forward(engine: Any, base_conditions: Any) -> Forward
         t_s: NDArray[np.float64],
         spec: ThermalProblemSpec,
     ) -> NDArray[np.float64]:
-        import backend.inference  # noqa: F401  # Avoid circular import with backend.physics.types
-        from backend.physics.types import BoundaryConditionType, MaterialProperties
-
-        material = MaterialProperties(
-            k_W_per_mK=spec.k_W_per_mK,
-            rho_kg_per_m3=spec.rho_kg_per_m3,
-            cp_J_per_kgK=spec.cp_J_per_kgK,
-        )
-        top_outer = base_conditions.top_outer
-        if top_outer.bc_type == BoundaryConditionType.ROBIN:
-            top_outer = replace(top_outer, h_W_per_m2K=spec.h_top_W_per_m2K)
-        bottom_cooling = base_conditions.bottom_cooling
-        if bottom_cooling.bc_type == BoundaryConditionType.ROBIN:
-            bottom_cooling = replace(bottom_cooling, h_W_per_m2K=spec.h_cool_W_per_m2K)
-
-        conditions = replace(
-            base_conditions,
-            h_scale=1.0,
-            nominal_heat_source_W_per_m3=spec.Q_W_per_m3,
-            top_outer=top_outer,
-            bottom_cooling=bottom_cooling,
-        )
+        material, conditions = _build_aerotwin_material_and_conditions(base_conditions, spec)
         pred = engine.predict(
             x_m,
             y_m,
@@ -823,3 +870,81 @@ def make_scientific_engine_forward(engine: Any, base_conditions: Any) -> Forward
         return np.asarray(pred.temperature_K, dtype=np.float64)
 
     return _forward
+
+
+def make_fem_solver_forward(
+    solver: Any,
+    mesh: Any,
+    base_conditions: Any,
+    *,
+    run_config: Any = None,
+) -> ForwardModelFn:
+    """Wrap Person 1's ``FEMHeatSolver`` (``backend.numerical``) as a ``ForwardModelFn``.
+
+    Uses ``solver.solve(mesh, material, conditions, run_config=run_config)`` and
+    interpolates ``FEMSolution.evaluate_at_points(x_m, y_m, time_index=...)`` linearly
+    across ``solution.t_s`` for arbitrary observation times.
+    """
+
+    def _forward(
+        x_m: NDArray[np.float64],
+        y_m: NDArray[np.float64],
+        t_s: NDArray[np.float64],
+        spec: ThermalProblemSpec,
+    ) -> NDArray[np.float64]:
+        material, conditions = _build_aerotwin_material_and_conditions(base_conditions, spec)
+        sol = solver.solve(mesh, material, conditions, run_config=run_config)
+        t_grid = np.asarray(sol.t_s, dtype=np.float64)
+        if t_grid.size == 0:
+            raise ValueError("FEMSolution.t_s must be non-empty")
+        if t_grid.size == 1:
+            return np.asarray(sol.evaluate_at_points(x_m, y_m, time_index=0), dtype=np.float64)
+        out = np.empty_like(t_s, dtype=np.float64)
+
+        idx_hi = np.searchsorted(t_grid, t_s, side="right")
+        idx_hi = np.clip(idx_hi, 1, t_grid.size - 1)
+        idx_lo = idx_hi - 1
+
+        # Group points by bracketing time interval to avoid redundant spatial interpolations.
+        for lo in np.unique(idx_lo):
+            mask = idx_lo == lo
+            hi = int(lo + 1)
+            t_lo = float(t_grid[lo])
+            t_hi = float(t_grid[hi])
+            w = np.clip((t_s[mask] - t_lo) / max(t_hi - t_lo, 1e-15), 0.0, 1.0)
+            T_lo = np.asarray(sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=int(lo)))
+            T_hi = np.asarray(sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=hi))
+            out[mask] = (1.0 - w) * T_lo + w * T_hi
+        return out
+
+    return _forward
+
+
+def analyze_observation_batch(
+    forward_fn: ForwardModelFn,
+    batch: Any,
+    param_names: Sequence[str] = ("k_W_per_mK", "h_top_W_per_m2K"),
+    *,
+    default_noise_std_K: float = 1.0,
+    rel_step: float = 1e-5,
+    condition_threshold: float = 1e4,
+    correlation_threshold: float = 0.95,
+) -> FisherIdentifiabilityResult:
+    """Run FIM identifiability analysis directly on an AeroTwin ``ObservationBatch``."""
+    from backend.physics.types import MaterialProperties
+
+    material = batch.known_material if batch.known_material is not None else MaterialProperties()
+    spec = ThermalProblemSpec.from_aerotwin_types(batch.conditions, material)
+    noise = default_noise_std_K if batch.noise_std_K is None else batch.noise_std_K
+    return analyze_identifiability(
+        forward_fn,
+        batch.x_m,
+        batch.y_m,
+        batch.t_s,
+        spec,
+        param_names=param_names,
+        noise_std_K=noise,
+        rel_step=rel_step,
+        condition_threshold=condition_threshold,
+        correlation_threshold=correlation_threshold,
+    )

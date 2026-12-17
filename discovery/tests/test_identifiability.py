@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import math
 
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -16,6 +19,7 @@ from discovery.identifiability import (
     compute_fisher_information,
     compute_sensitivity_matrix,
     estimate_parameters_nls,
+    make_fem_solver_forward,
 )
 
 
@@ -285,3 +289,171 @@ def test_validation_rejects_invalid_inputs() -> None:
 
     with pytest.raises(ValueError, match="strictly positive in Kelvin"):
         ObservationData(x_m=x, y_m=y, t_s=t, temperature_K=np.array([300.0, -5.0]))
+
+
+def test_fim_eigenvalues_eigenvectors_and_parameter_correlations() -> None:
+    """Verify spectral decomposition of raw & normalized FIM and pairwise correlations."""
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    y_grid, t_grid = np.meshgrid(
+        np.array([0.002, 0.005, 0.008, 0.010]),
+        np.array([1.0, 4.0, 10.0, 20.0]),
+        indexing="ij",
+    )
+    y_obs = y_grid.ravel()
+    t_obs = t_grid.ravel()
+    x_obs = np.full_like(y_obs, 0.01)
+
+    res = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x_obs,
+        y_obs,
+        t_obs,
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+    # Symmetry and spectral reconstruction F = V diag(lambda) V^T for both raw & normalized FIM
+    np.testing.assert_allclose(res.fim, res.fim.T, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(res.normalized_fim, res.normalized_fim.T, rtol=1e-12, atol=1e-12)
+    assert np.all(res.raw_eigenvalues >= 0.0)
+    assert np.all(res.eigenvalues >= 0.0)
+    assert res.min_eigenvalue == pytest.approx(float(res.eigenvalues[0]))
+    assert res.max_eigenvalue == pytest.approx(float(res.eigenvalues[-1]))
+
+    recon_norm = (res.eigenvectors * res.eigenvalues[None, :]) @ res.eigenvectors.T
+    np.testing.assert_allclose(recon_norm, res.normalized_fim, rtol=1e-10, atol=1e-10)
+    recon_raw = (res.raw_eigenvectors * res.raw_eigenvalues[None, :]) @ res.raw_eigenvectors.T
+    np.testing.assert_allclose(recon_raw, res.fim, rtol=1e-10, atol=1e-10)
+
+    # Pairwise correlation matrix properties and accessors
+    assert res.correlation_matrix is not None
+    np.testing.assert_allclose(np.diag(res.correlation_matrix), np.ones(2))
+    corr_kh = res.correlation_between("k_W_per_mK", "h_top_W_per_m2K")
+    assert corr_kh is not None
+    assert -1.0 <= corr_kh <= 1.0
+    assert corr_kh == pytest.approx(float(res.correlation_matrix[0, 1]))
+    assert res.pairwise_correlations["k_W_per_mK__h_top_W_per_m2K"] == pytest.approx(corr_kh)
+
+    sens_dict = res.to_sensitivity_dict()
+    assert len(sens_dict["raw_eigenvalues"]) == 2
+    assert len(sens_dict["normalized_eigenvalues"]) == 2
+    assert sens_dict["pairwise_correlations"]["k_W_per_mK__h_top_W_per_m2K"] == pytest.approx(
+        corr_kh
+    )
+
+
+def test_finite_difference_step_stability_and_zero_boundary_step() -> None:
+    """Verify central FD sensitivities converge across step sizes and handle h_top=0."""
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    x = np.full(6, 0.01, dtype=np.float64)
+    y = np.array([0.002, 0.004, 0.006, 0.008, 0.009, 0.010], dtype=np.float64)
+    t = np.array([1.0, 3.0, 6.0, 10.0, 15.0, 20.0], dtype=np.float64)
+
+    s_coarse = compute_sensitivity_matrix(
+        analytical_robin_slab_temperature, x, y, t, spec, rel_step=1e-4
+    )
+    s_fine = compute_sensitivity_matrix(
+        analytical_robin_slab_temperature, x, y, t, spec, rel_step=1e-6
+    )
+    np.testing.assert_allclose(s_coarse.jacobian, s_fine.jacobian, rtol=1e-5, atol=1e-7)
+
+    # Zero convection coefficient triggers one-sided forward difference cleanly
+    spec_zero_h = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=0.0, h_cool_W_per_m2K=500.0)
+    s_zero = compute_sensitivity_matrix(
+        analytical_robin_slab_temperature, x, y, t, spec_zero_h
+    )
+    assert np.all(np.isfinite(s_zero.jacobian))
+    assert np.any(s_zero.jacobian[:, 1] > 0.0)
+
+
+def test_make_fem_solver_forward_time_interpolation_and_wiring() -> None:
+    """Verify make_fem_solver_forward matches Person 1 FEMHeatSolver/FEMSolution API."""
+
+    @dataclass(frozen=True)
+    class _MockBoundary:
+        bc_type: str
+        h_W_per_m2K: float | None = None
+
+    @dataclass(frozen=True)
+    class _MockMaterial:
+        k_W_per_mK: float
+        rho_kg_per_m3: float
+        cp_J_per_kgK: float
+
+    @dataclass(frozen=True)
+    class _MockConditions:
+        h_scale: float
+        nominal_heat_source_W_per_m3: float
+        top_outer: _MockBoundary
+        bottom_cooling: _MockBoundary
+
+    # Stub backend.physics.types locally only if torch prevents importing backend.physics
+    import sys
+    from types import ModuleType
+
+    bc_enum = SimpleNamespace(ROBIN="robin", NEUMANN="neumann", DIRICHLET="dirichlet")
+    fake_pkg = ModuleType("backend.physics.types")
+    fake_pkg.BoundaryConditionType = bc_enum  # type: ignore[attr-defined]
+    fake_pkg.MaterialProperties = _MockMaterial  # type: ignore[attr-defined]
+
+    class _FakeFEMSolution:
+        def __init__(self, k: float, h_top: float) -> None:
+            self.t_s = np.array([0.0, 5.0, 10.0], dtype=np.float64)
+            self._k = k
+            self._h_top = h_top
+
+        def evaluate_at_points(
+            self, x_m: np.ndarray, y_m: np.ndarray, time_index: int = -1
+        ) -> np.ndarray:
+            t_val = float(self.t_s[time_index])
+            return 300.0 + t_val * (0.5 * self._k) + 0.02 * (y_m / 0.01) * self._h_top + 10.0 * x_m
+
+    calls: list[tuple[float, float, float]] = []
+
+    class _FakeFEMHeatSolver:
+        def solve(
+            self,
+            mesh: object,
+            material: _MockMaterial,
+            conditions: _MockConditions,
+            *,
+            run_config: object = None,
+        ) -> _FakeFEMSolution:
+            del mesh, run_config
+            h_eff = conditions.h_scale * float(conditions.top_outer.h_W_per_m2K or 0.0)
+            calls.append((material.k_W_per_mK, h_eff, conditions.h_scale))
+            return _FakeFEMSolution(material.k_W_per_mK, h_eff)
+
+    prev_mod = sys.modules.get("backend.physics.types")
+    sys.modules["backend.physics.types"] = fake_pkg
+    try:
+        base_cond = _MockConditions(
+            h_scale=2.0,
+            nominal_heat_source_W_per_m3=0.0,
+            top_outer=_MockBoundary(bc_type="robin", h_W_per_m2K=500.0),
+            bottom_cooling=_MockBoundary(bc_type="robin", h_W_per_m2K=500.0),
+        )
+        fwd = make_fem_solver_forward(_FakeFEMHeatSolver(), object(), base_cond)
+        spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+        x = np.array([0.005, 0.005, 0.015, 0.015], dtype=np.float64)
+        y = np.array([0.002, 0.008, 0.002, 0.008], dtype=np.float64)
+        t = np.array([2.5, 2.5, 7.5, 7.5], dtype=np.float64)
+
+        T_interp = fwd(x, y, t, spec)
+        expected_T = 300.0 + t * (0.5 * 20.0) + 0.02 * (y / 0.01) * 1000.0 + 10.0 * x
+        np.testing.assert_allclose(T_interp, expected_T, rtol=1e-12, atol=1e-12)
+
+        res = analyze_identifiability(fwd, x, y, t, spec, noise_std_K=1.0)
+        # Nominal + central FD perturbations for (k, h_top) => 5 solver calls (+1 from T_interp)
+        assert len(calls) == 6
+        assert calls[0] == (20.0, 1000.0, 1.0)
+        assert res.effective_rank == 2
+        assert res.is_identifiable is True
+        corr_kh = res.correlation_between("k_W_per_mK", "h_top_W_per_m2K")
+        assert corr_kh is not None
+        assert abs(corr_kh) < 0.99
+    finally:
+        if prev_mod is None:
+            sys.modules.pop("backend.physics.types", None)
+        else:
+            sys.modules["backend.physics.types"] = prev_mod
