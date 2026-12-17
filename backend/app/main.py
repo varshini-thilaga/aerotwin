@@ -5,17 +5,19 @@ from __future__ import annotations
 from typing import Annotated
 
 import numpy as np
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 
-from backend.app.dependencies import ScientificRuntime, get_scientific_runtime
+from backend.app.dependencies import ScientificRuntime, get_db_session, get_scientific_runtime
 from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionRequest,
     FieldPredictionResponse,
     HealthResponse,
     MaterialPropertiesRequest,
+    SensorBatchListResponse,
     SensorCsvIngestionRequest,
     SensorIngestionResponse,
     SensorJsonIngestionRequest,
@@ -25,17 +27,48 @@ from backend.app.sensor_ingestion import (
     parse_sensor_json,
     summarize_observation_batch,
 )
+from backend.app.sensor_repository import (
+    batch_record_to_detail_dict,
+    batch_record_to_metadata_dict,
+    get_sensor_batch_record,
+    list_sensor_batch_records,
+    save_observation_batch,
+)
 from backend.inference import (
     EXPORT_FORMAT_VERSION,
     INTERFACE_SCHEMA_VERSION,
     AeroTwinError,
     ConfigurationError,
     FieldGridSpec,
+    ObservationBatch,
     SchemaVersionError,
     ValidationError,
     export_temperature_field_dict,
 )
 from backend.physics import MaterialProperties
+
+
+def _build_ingestion_response(
+    batch: ObservationBatch,
+    *,
+    source_format: str,
+    db: Session,
+    persist: bool,
+    label: str | None,
+) -> dict[str, object]:
+    """Summarize a validated ObservationBatch and optionally persist it to SQLite."""
+    summary = summarize_observation_batch(batch)
+    payload: dict[str, object] = {
+        "schema_version": INTERFACE_SCHEMA_VERSION,
+        "source_format": source_format,
+        **summary,
+    }
+    if persist:
+        record = save_observation_batch(db, batch, source_format=source_format, label=label)
+        payload["batch_id"] = record.id
+        payload["label"] = record.label
+        payload["created_at"] = record.created_at.isoformat()
+    return payload
 
 
 def _resolve_material(
@@ -161,6 +194,7 @@ def create_app() -> FastAPI:
     @application.post(
         "/api/v1/sensors/ingest/csv",
         response_model=SensorIngestionResponse,
+        response_model_exclude_none=True,
         responses={
             400: {"model": ErrorResponse},
             422: {"model": ErrorResponse},
@@ -171,6 +205,7 @@ def create_app() -> FastAPI:
     def ingest_sensors_csv(
         payload: SensorCsvIngestionRequest,
         runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object]:
         """Parse and validate CSV sensor observations against the ObservationBatch contract."""
         material = _resolve_material(payload.material, runtime.material)
@@ -180,16 +215,18 @@ def create_app() -> FastAPI:
             known_material=material,
             noise_std_K=payload.noise_std_K,
         )
-        summary = summarize_observation_batch(batch)
-        return {
-            "schema_version": INTERFACE_SCHEMA_VERSION,
-            "source_format": "csv",
-            **summary,
-        }
+        return _build_ingestion_response(
+            batch,
+            source_format="csv",
+            db=db,
+            persist=payload.persist,
+            label=payload.label,
+        )
 
     @application.post(
         "/api/v1/sensors/ingest/json",
         response_model=SensorIngestionResponse,
+        response_model_exclude_none=True,
         responses={
             400: {"model": ErrorResponse},
             422: {"model": ErrorResponse},
@@ -200,22 +237,71 @@ def create_app() -> FastAPI:
     def ingest_sensors_json(
         payload: SensorJsonIngestionRequest,
         runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object]:
         """Parse and validate JSON sensor observations against the ObservationBatch contract."""
         material = _resolve_material(payload.material, runtime.material)
-        raw_payload = payload.model_dump(exclude={"material"}, exclude_none=True)
+        raw_payload = payload.model_dump(
+            exclude={"material", "persist", "label"}, exclude_none=True
+        )
         batch = parse_sensor_json(
             raw_payload,
             runtime.conditions,
             known_material=material,
             noise_std_K=payload.noise_std_K,
         )
-        summary = summarize_observation_batch(batch)
+        return _build_ingestion_response(
+            batch,
+            source_format="json",
+            db=db,
+            persist=payload.persist,
+            label=payload.label,
+        )
+
+    @application.get(
+        "/api/v1/sensors/batches",
+        response_model=SensorBatchListResponse,
+        tags=["sensors"],
+    )
+    def list_sensor_batches(
+        db: Annotated[Session, Depends(get_db_session)],
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, object]:
+        """List persisted sensor observation batches ordered from newest to oldest."""
+        records = list_sensor_batch_records(db, limit=limit, offset=offset)
         return {
             "schema_version": INTERFACE_SCHEMA_VERSION,
-            "source_format": "json",
-            **summary,
+            "batches": [batch_record_to_metadata_dict(record) for record in records],
         }
+
+    @application.get(
+        "/api/v1/sensors/batches/{batch_id}",
+        response_model=SensorIngestionResponse,
+        response_model_exclude_none=True,
+        responses={
+            404: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["sensors"],
+    )
+    def get_sensor_batch(
+        batch_id: int,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> dict[str, object] | JSONResponse:
+        """Retrieve a persisted sensor observation batch and its SI observations by ID."""
+        record = get_sensor_batch_record(db, batch_id)
+        if record is None:
+            return JSONResponse(
+                status_code=404,
+                content=ErrorResponse(
+                    detail=f"Sensor batch {batch_id} not found",
+                    error_type="NotFoundError",
+                ).model_dump(),
+            )
+        return batch_record_to_detail_dict(record, runtime.conditions)
 
     return application
 

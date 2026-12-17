@@ -239,6 +239,15 @@ class SensorJsonIngestionRequest(BaseModel):
         default=None,
         description="Optional known SI material properties for the observation batch",
     )
+    persist: bool = Field(
+        default=True,
+        description="Persist validated observations into the SQLite database",
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional human-readable label for the persisted observation batch",
+    )
 
     @field_validator("x_m", "y_m", "t_s", "temperature_K", mode="before")
     @classmethod
@@ -288,6 +297,15 @@ class SensorCsvIngestionRequest(BaseModel):
         default=None,
         description="Optional known SI material properties for the observation batch",
     )
+    persist: bool = Field(
+        default=True,
+        description="Persist validated observations into the SQLite database",
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional human-readable label for the persisted observation batch",
+    )
 
     @field_validator("noise_std_K", mode="before")
     @classmethod
@@ -324,7 +342,32 @@ class SensorIngestionResponse(BaseModel):
 
     schema_version: str
     source_format: Literal["csv", "json"]
+    batch_id: int | None = None
+    label: str | None = None
+    created_at: str | None = None
     observation_count: int
     summary: SensorBatchSummaryResponse
     observations: dict[str, list[float]]
     units: dict[str, str]
+
+
+class SensorBatchListItemResponse(BaseModel):
+    """Metadata summary for a persisted sensor observation batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: int
+    source_format: Literal["csv", "json"]
+    label: str | None = None
+    case_name: str
+    observation_count: int
+    created_at: str
+
+
+class SensorBatchListResponse(BaseModel):
+    """Paginated list of persisted sensor observation batches."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    batches: list[SensorBatchListItemResponse]
