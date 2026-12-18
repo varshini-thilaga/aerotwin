@@ -41,3 +41,8 @@
 ## Next Step
 
 - **M2: Numerical reference solver** — implement independent `float64` 2D Crank–Nicolson finite-difference solver in `backend/numerical/` with sparse linear algebra, ghost-node Neumann/Robin boundaries, corner treatment, $\alpha\Delta t/\Delta x^2$ oscillation warning, analytical/MMS/convergence-order/energy-balance verification tests, and saved grid-refinement figures/results.
+
+## P3 daily log
+- Added PointProbe: click a blade node, see temperature and uncertainty over time (Plotly)
+- Added nearest-node picking with unit tests (11 frontend tests passing)
+- Next: SensorMarkers and LayerPanel
