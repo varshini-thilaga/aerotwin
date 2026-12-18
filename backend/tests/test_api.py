@@ -444,3 +444,72 @@ def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
     assert missing_res.status_code == 404
     err = ErrorResponse.model_validate(missing_res.json())
     assert err.error_type == "NotFoundError"
+
+
+def test_sensor_batches_pagination_limit_and_offset() -> None:
+    """Verify GET /api/v1/sensors/batches supports limit and offset pagination newest-first."""
+    created_ids: list[int] = []
+    for idx in range(3):
+        res = client.post(
+            "/api/v1/sensors/ingest/json",
+            json={
+                "observations": [
+                    {
+                        "x_m": 0.005,
+                        "y_m": 0.002,
+                        "t_s": float(idx + 1),
+                        "temperature_K": 320.0 + idx * 10.0,
+                    }
+                ],
+                "label": f"batch_{idx}",
+            },
+        )
+        assert res.status_code == 200
+        body = SensorIngestionResponse.model_validate(res.json())
+        assert body.batch_id is not None
+        created_ids.append(body.batch_id)
+
+    expected_desc = list(reversed(created_ids))
+
+    page_one = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"limit": 2}).json()
+    )
+    assert [item.batch_id for item in page_one.batches] == expected_desc[:2]
+
+    middle_item = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"limit": 1, "offset": 1}).json()
+    )
+    assert [item.batch_id for item in middle_item.batches] == [expected_desc[1]]
+    assert middle_item.batches[0].label == "batch_1"
+
+    tail_page = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"limit": 2, "offset": 2}).json()
+    )
+    assert [item.batch_id for item in tail_page.batches] == [expected_desc[2]]
+
+    empty_page = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"offset": 10}).json()
+    )
+    assert empty_page.batches == []
+
+
+@pytest.mark.parametrize(
+    "query_params",
+    [
+        {"limit": 0},
+        {"limit": -1},
+        {"limit": 201},
+        {"offset": -1},
+        {"limit": "abc"},
+        {"offset": "abc"},
+    ],
+)
+def test_sensor_batches_rejects_invalid_pagination_params(
+    query_params: dict[str, int | str],
+) -> None:
+    """Verify invalid limit and offset query parameters return HTTP 422."""
+    response = client.get("/api/v1/sensors/batches", params=query_params)
+    assert response.status_code == 422
+    err = ErrorResponse.model_validate(response.json())
+    assert err.error_type == "RequestValidationError"
+    assert err.detail
