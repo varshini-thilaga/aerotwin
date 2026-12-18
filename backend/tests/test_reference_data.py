@@ -12,7 +12,9 @@ import pytest
 from backend.data import (
     REFERENCE_DATASET_SCHEMA_VERSION,
     ReferenceDatasetConfig,
+    build_default_reference_suite,
     generate_reference_dataset,
+    generate_reference_suite,
     load_reference_dataset,
 )
 from backend.inference import ConfigurationError, ValidationError
@@ -109,3 +111,24 @@ def test_reference_dataset_cli_and_invalid_configs(
 
     with pytest.raises(ValidationError):
         load_reference_dataset(tmp_path / "does_not_exist.npz")
+
+
+def test_multi_condition_reference_suite_generation(tmp_path: Path) -> None:
+    """Verify multi-condition Reference Dataset v1 suite produces distinct hashes & manifests."""
+    configs = build_default_reference_suite(
+        ThermalConditions(),
+        MaterialProperties(),
+        geometry_kind="synthetic_holed",
+        h_target_m=0.0016,
+        dt_s=1.0,
+        t_max_s=5.0,
+        seed=42,
+    )
+    results, suite_manifest_path = generate_reference_suite(configs, output_dir=tmp_path / "suite")
+    assert len(results) == 5
+    hashes = {r.config_hash for r in results}
+    assert len(hashes) == 5
+    suite_json = json.loads(suite_manifest_path.read_text(encoding="utf-8"))
+    assert suite_json["n_cases"] == 5
+    assert suite_json["is_experimental_turbine_data"] is False
+    assert suite_json["is_numerical_reference"] is True

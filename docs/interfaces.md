@@ -102,6 +102,7 @@ Produces a self-describing JSON payload for Person 3 (3D visualization) and Pers
 - Invalid shapes, NaN/Inf values, out-of-domain coordinates, or non-positive physical constants raise `ValidationError`.
 - Missing or malformed YAML/config values raise `ConfigurationError`.
 - All exceptions inherit from `AeroTwinError`.
+- **Backward-compatible `DomainSpec` extension (Day 7):** Added optional `x_min_m = 0.0` and `y_min_m = 0.0` (with `x_max_m`/`y_max_m` properties) so Person 3's airfoil `blade_v1.npz` coordinates (`y in [-0.00285, 0.00471] m`, `x in [0, 0.0500] m`) validate cleanly without altering existing `[0, Lx] x [0, Ly]` calls.
 
 ---
 

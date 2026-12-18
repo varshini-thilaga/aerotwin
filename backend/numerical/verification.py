@@ -1251,4 +1251,90 @@ def generate_day6_blade_plots(
     plt.close(fig)
     saved.append(p8)
 
+    # 9. Energy-balance plot on multiply-connected blade/holed mesh
+    if sol.energy_balance is not None:
+        eb = sol.energy_balance
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.0))
+        ax1.plot(eb.t_s, eb.delta_stored_energy_J_per_m / 1e3, label="Stored Energy Change (kJ/m)")
+        ax1.plot(
+            eb.t_s,
+            (eb.cumulative_heat_generated_J_per_m - eb.cumulative_convective_loss_J_per_m) / 1e3,
+            "--",
+            label="Net Convective + Source Input (kJ/m)",
+        )
+        ax1.set_xlabel("Time (s)")
+        ax1.set_ylabel("Thermal Energy (kJ/m)")
+        ax1.set_title("Multiply-Connected Section Energy Balance")
+        ax1.grid(True, alpha=0.3)
+        ax1.legend()
+
+        ax2.plot(eb.t_s, eb.energy_residual_J_per_m)
+        ax2.set_xlabel("Time (s)")
+        ax2.set_ylabel("Energy Residual (J/m)")
+        ax2.set_title(f"Energy Balance Residual (rel={eb.relative_residual:.2e})")
+        ax2.grid(True, alpha=0.3)
+        p9 = out / "blade_energy_balance.png"
+        fig.tight_layout()
+        fig.savefig(p9, dpi=150)
+        plt.close(fig)
+        saved.append(p9)
+
     return saved
+
+
+def plot_sensor_observations(
+    *,
+    nodes: NDArray[np.float64],
+    triangles: NDArray[np.int32],
+    final_temperature_K: NDArray[np.float64],
+    sensor_x_m: NDArray[np.float64],
+    sensor_y_m: NDArray[np.float64],
+    t_s: NDArray[np.float64],
+    clean_sensor_K: NDArray[np.float64],
+    noisy_sensor_K: NDArray[np.float64],
+    noise_std_K: float,
+    output_path: str | Path,
+) -> Path:
+    """Plot sparse sensor locations over final FEM field alongside noisy time series."""
+    out_file = Path(output_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    tri_mm = mtri.Triangulation(nodes[:, 0] * 1e3, nodes[:, 1] * 1e3, triangles)
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.0))
+    cf = ax1.tricontourf(tri_mm, final_temperature_K, levels=24, cmap="inferno")
+    fig.colorbar(cf, ax=ax1, label="T(t=20 s) (K)")
+    ax1.scatter(
+        sensor_x_m * 1e3,
+        sensor_y_m * 1e3,
+        c="cyan",
+        edgecolors="black",
+        s=45,
+        zorder=5,
+        label=f"{sensor_x_m.size} Sparse Sensors",
+    )
+    ax1.set_xlabel("x (mm)")
+    ax1.set_ylabel("y (mm)")
+    ax1.set_title("Sparse Sensor Layout on Final Reference Field")
+    ax1.set_aspect("equal")
+    ax1.legend(loc="upper right", fontsize=8)
+
+    pick_sensors = [0, sensor_x_m.size // 2, sensor_x_m.size - 1]
+    for s_idx, col in zip(pick_sensors, ("tab:blue", "tab:orange", "tab:green"), strict=True):
+        ax2.plot(t_s, clean_sensor_K[:, s_idx], color=col, label=f"Clean S{s_idx}")
+        ax2.scatter(
+            t_s[::3],
+            noisy_sensor_K[::3, s_idx],
+            color=col,
+            s=14,
+            alpha=0.75,
+            label=f"Noisy S{s_idx} (std={noise_std_K:.1f} K)",
+        )
+    ax2.set_xlabel("Time (s)")
+    ax2.set_ylabel("Temperature (K)")
+    ax2.set_title("Sparse Sensor Observations (Clean vs Gaussian Noise)")
+    ax2.grid(True, alpha=0.3)
+    ax2.legend(fontsize=7.5, ncol=2)
+    fig.tight_layout()
+    fig.savefig(out_file, dpi=150)
+    plt.close(fig)
+    return out_file

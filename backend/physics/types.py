@@ -62,20 +62,40 @@ class BoundaryConditionType(StrEnum):
 
 @dataclass(frozen=True)
 class DomainSpec:
-    """2D rectangular spatial domain [0, Lx] x [0, Ly] and time horizon [0, t_max]."""
+    """2D spatial bounding box [x_min, x_min + Lx] x [y_min, y_min + Ly] and [0, t_max]."""
 
     Lx_m: float = 0.02
     Ly_m: float = 0.01
     t_max_s: float = 20.0
+    x_min_m: float = 0.0
+    y_min_m: float = 0.0
 
     def __post_init__(self) -> None:
         _require_positive(self.Lx_m, "Lx_m")
         _require_positive(self.Ly_m, "Ly_m")
         _require_positive(self.t_max_s, "t_max_s")
+        _require_finite(self.x_min_m, "x_min_m")
+        _require_finite(self.y_min_m, "y_min_m")
+
+    @property
+    def x_max_m(self) -> float:
+        """Upper spatial x bound in meters."""
+        return float(self.x_min_m + self.Lx_m)
+
+    @property
+    def y_max_m(self) -> float:
+        """Upper spatial y bound in meters."""
+        return float(self.y_min_m + self.Ly_m)
 
     def to_dict(self) -> dict[str, float]:
         """Serialize domain specification to a plain dictionary."""
-        return {"Lx_m": float(self.Lx_m), "Ly_m": float(self.Ly_m), "t_max_s": float(self.t_max_s)}
+        return {
+            "Lx_m": float(self.Lx_m),
+            "Ly_m": float(self.Ly_m),
+            "t_max_s": float(self.t_max_s),
+            "x_min_m": float(self.x_min_m),
+            "y_min_m": float(self.y_min_m),
+        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DomainSpec:
@@ -85,6 +105,8 @@ class DomainSpec:
                 Lx_m=float(data["Lx_m"]),
                 Ly_m=float(data["Ly_m"]),
                 t_max_s=float(data["t_max_s"]),
+                x_min_m=float(data.get("x_min_m", 0.0)),
+                y_min_m=float(data.get("y_min_m", 0.0)),
             )
         except KeyError as exc:
             raise ConfigurationError(f"Missing domain field: {exc}") from exc

@@ -21,7 +21,12 @@ from backend.numerical.mesh_utils import (
     create_synthetic_holed_mesh_fixture,
     load_blade_mesh_npz,
 )
-from backend.physics.types import MaterialProperties, ThermalConditions
+from backend.physics.types import (
+    BoundaryConditionType,
+    BoundarySpec,
+    MaterialProperties,
+    ThermalConditions,
+)
 
 REFERENCE_DATASET_SCHEMA_VERSION = "1.0"
 
@@ -289,3 +294,144 @@ def load_reference_dataset(path: str | Path) -> dict[str, Any]:
             "is_numerical_reference": bool(data["is_numerical_reference"].item()),
             "schema_version": str(data["schema_version"].item()),
         }
+
+
+def build_default_reference_suite(
+    base_conditions: ThermalConditions,
+    base_material: MaterialProperties,
+    *,
+    geometry_kind: str = "synthetic_holed",
+    mesh_npz_path: str | None = None,
+    h_target_m: float = 0.0006,
+    dt_s: float = 0.1,
+    t_max_s: float = 20.0,
+    seed: int = 42,
+) -> list[ReferenceDatasetConfig]:
+    """Construct multi-condition Reference Dataset v1 configurations (nominal + ID/OOD)."""
+
+    def _with_cond(
+        *,
+        case_name: str,
+        h_scale: float | None = None,
+        T_gas_peak_K: float | None = None,
+    ) -> ThermalConditions:
+        peak = (
+            float(T_gas_peak_K)
+            if T_gas_peak_K is not None
+            else base_conditions.peak_gas_temperature_K
+        )
+        top_bc = BoundarySpec(
+            bc_type=BoundaryConditionType.ROBIN,
+            h_W_per_m2K=base_conditions.top_outer.h_W_per_m2K,
+            T_inf_K=base_conditions.top_outer.T_inf_K,
+            T_inf_peak_K=peak,
+            ramp_time_s=base_conditions.gas_ramp_time_s,
+            ramp_profile=base_conditions.top_outer.ramp_profile,
+        )
+        return ThermalConditions(
+            case_name=case_name,
+            is_thermal_shock=base_conditions.is_thermal_shock,
+            initial_temperature_K=base_conditions.initial_temperature_K,
+            peak_gas_temperature_K=peak,
+            gas_ramp_time_s=base_conditions.gas_ramp_time_s,
+            h_scale=float(h_scale) if h_scale is not None else base_conditions.h_scale,
+            nominal_heat_source_W_per_m3=base_conditions.nominal_heat_source_W_per_m3,
+            domain=base_conditions.domain,
+            top_outer=top_bc,
+            bottom_cooling=base_conditions.bottom_cooling,
+            left_wall=base_conditions.left_wall,
+            right_wall=base_conditions.right_wall,
+        )
+
+    scenarios: list[tuple[str, ThermalConditions, MaterialProperties, str]] = [
+        (
+            "blade_fixture_nominal",
+            _with_cond(case_name="blade_fixture_nominal"),
+            base_material,
+            "train_nominal",
+        ),
+        (
+            "blade_fixture_high_conv",
+            _with_cond(case_name="blade_fixture_high_conv", h_scale=1.5),
+            base_material,
+            "parametric_in_range",
+        ),
+        (
+            "blade_fixture_low_conv",
+            _with_cond(case_name="blade_fixture_low_conv", h_scale=0.6),
+            base_material,
+            "parametric_in_range",
+        ),
+        (
+            "blade_fixture_hot_gas_ood",
+            _with_cond(case_name="blade_fixture_hot_gas_ood", T_gas_peak_K=1600.0),
+            base_material,
+            "parametric_out_of_range",
+        ),
+        (
+            "blade_fixture_low_k",
+            _with_cond(case_name="blade_fixture_low_k"),
+            MaterialProperties(
+                k_W_per_mK=15.0,
+                rho_kg_per_m3=base_material.rho_kg_per_m3,
+                cp_J_per_kgK=base_material.cp_J_per_kgK,
+            ),
+            "parametric_material_variation",
+        ),
+    ]
+    return [
+        ReferenceDatasetConfig(
+            case_name=name,
+            geometry_kind=geometry_kind,
+            mesh_npz_path=mesh_npz_path,
+            h_target_m=h_target_m,
+            dt_s=dt_s,
+            t_max_s=t_max_s,
+            seed=seed,
+            material=mat,
+            conditions=cond,
+        )
+        for name, cond, mat, _ in scenarios
+    ]
+
+
+def generate_reference_suite(
+    configs: list[ReferenceDatasetConfig],
+    *,
+    output_dir: str | Path = "reference",
+    suite_name: str = "reference_suite_v1",
+) -> tuple[list[ReferenceDatasetResult], Path]:
+    """Generate multiple Reference Dataset v1 archives and write a suite index manifest."""
+    if not configs:
+        raise ValidationError("configs list for generate_reference_suite must be non-empty")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    results = [generate_reference_dataset(cfg, output_dir=out_dir) for cfg in configs]
+    suite_manifest = {
+        "schema_version": REFERENCE_DATASET_SCHEMA_VERSION,
+        "suite_name": suite_name,
+        "n_cases": len(results),
+        "is_numerical_reference": True,
+        "is_experimental_turbine_data": False,
+        "cases": [
+            {
+                "case_name": r.manifest["case_name"],
+                "npz_file": r.npz_path.name,
+                "manifest_file": r.manifest_path.name,
+                "config_hash": r.config_hash,
+                "n_frames": r.n_frames,
+                "n_nodes": r.n_nodes,
+                "h_scale": r.manifest["conditions"]["h_scale"],
+                "peak_gas_temperature_K": r.manifest["conditions"]["peak_gas_temperature_K"],
+                "k_W_per_mK": r.manifest["material"]["k_W_per_mK"],
+                "temperature_stats_K": r.manifest["temperature_stats_K"],
+                "energy_balance_relative_residual": r.manifest["solver_metadata"].get(
+                    "energy_balance_relative_residual"
+                ),
+            }
+            for r in results
+        ],
+    }
+    suite_path = out_dir / f"{suite_name}_manifest.json"
+    suite_path.write_text(json.dumps(suite_manifest, indent=2), encoding="utf-8")
+    return results, suite_path

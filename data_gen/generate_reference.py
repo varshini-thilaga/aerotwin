@@ -8,14 +8,18 @@ from pathlib import Path
 
 from backend.data.generate_reference import (
     ReferenceDatasetConfig,
+    build_default_reference_suite,
     generate_reference_dataset,
+    generate_reference_suite,
     load_reference_dataset,
 )
 from backend.physics.types import MaterialProperties, ThermalConditions
 
 __all__ = [
     "ReferenceDatasetConfig",
+    "build_default_reference_suite",
     "generate_reference_dataset",
+    "generate_reference_suite",
     "load_reference_dataset",
     "main",
 ]
@@ -57,6 +61,11 @@ def main() -> None:
     parser.add_argument("--k", type=float, default=None, help="Override conductivity W/(m*K)")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic seed")
     parser.add_argument("--out-dir", type=Path, default=Path("reference"), help="Output directory")
+    parser.add_argument(
+        "--suite",
+        action="store_true",
+        help="Generate multi-condition Reference Dataset v1 suite instead of single case",
+    )
     args = parser.parse_args()
 
     conditions, base_material, _ = ThermalConditions.from_yaml(args.config)
@@ -84,6 +93,30 @@ def main() -> None:
         if args.k is not None
         else base_material
     )
+
+    if args.suite:
+        configs = build_default_reference_suite(
+            conditions,
+            material,
+            geometry_kind=args.geometry,
+            mesh_npz_path=args.mesh_npz,
+            h_target_m=args.h_target,
+            dt_s=args.dt,
+            t_max_s=args.t_max,
+            seed=args.seed,
+        )
+        results, suite_path = generate_reference_suite(configs, output_dir=args.out_dir)
+        print(
+            json.dumps(
+                {
+                    "suite_manifest": str(suite_path),
+                    "n_cases": len(results),
+                    "cases": [r.manifest["case_name"] for r in results],
+                },
+                indent=2,
+            )
+        )
+        return
 
     cfg = ReferenceDatasetConfig(
         case_name=args.case_name,

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "case_name": "blade_fixture_nominal",
-  "config_hash": "7eac3726bf14d4865d45ca5a29cfb78bae1a0cedae6731fa32a1ca2c49c6d801",
+  "config_hash": "aacb4c247edc5e1f0b9ce61b8b259bfd3fd2baa9b630220b2ecc7593e340b544",
   "seed": 42,
   "is_numerical_reference": true,
   "is_experimental_turbine_data": false,
@@ -42,7 +42,7 @@
     "alpha_m2_per_s": 4.878048780487805e-06
   },
   "conditions": {
-    "case_name": "default_turbine_section_benchmark",
+    "case_name": "blade_fixture_nominal",
     "is_thermal_shock": false,
     "initial_temperature_K": 300.0,
     "peak_gas_temperature_K": 1400.0,
@@ -133,8 +133,10 @@
     "t_max_s": 20.0,
     "n_steps": 200,
     "n_dofs": 1838,
+    "preserve_node_order": true,
+    "all_finite": true,
     "mesh_fourier_number": 3.3035081163621554,
-    "wall_time_s": 1.0982088000000658,
+    "wall_time_s": 3.2438717000040924,
     "skfem_version": "12.0.2",
     "scipy_version": "1.18.1",
     "numpy_version": "2.5.5",

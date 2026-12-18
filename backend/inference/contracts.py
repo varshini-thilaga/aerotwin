@@ -69,10 +69,10 @@ def validate_coordinates(
             f"Coordinate shapes must match: x={x.shape}, y={y.shape}, t={t.shape}"
         )
     if domain is not None and not allow_out_of_domain:
-        if np.any((x < 0.0) | (x > domain.Lx_m)):
-            raise ValidationError(f"x_m must lie within [0, {domain.Lx_m}] m")
-        if np.any((y < 0.0) | (y > domain.Ly_m)):
-            raise ValidationError(f"y_m must lie within [0, {domain.Ly_m}] m")
+        if np.any((x < domain.x_min_m) | (x > domain.x_max_m)):
+            raise ValidationError(f"x_m must lie within [{domain.x_min_m}, {domain.x_max_m}] m")
+        if np.any((y < domain.y_min_m) | (y > domain.y_max_m)):
+            raise ValidationError(f"y_m must lie within [{domain.y_min_m}, {domain.y_max_m}] m")
         if np.any((t < 0.0) | (t > domain.t_max_s)):
             raise ValidationError(f"t_s must lie within [0, {domain.t_max_s}] s")
     return x, y, t

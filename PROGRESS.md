@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Last Updated:** 2026-12-17
+- **Last Updated:** 2026-12-18
 
 ---
 
@@ -27,32 +27,32 @@
 - Committed in `fa1702b` (`feat(fem): improve solver verification and numerical convergence`).
 
 ### Day 6: Blade-Section Multiply-Connected FEM & Reference Dataset v1 (`COMPLETE`)
-- **Person 3 mesh contract inspection:**
-  - Confirmed `data/mesh/blade_v1.npz` and `docs/mesh_contract.md` exist on remote branch `origin/Pasupuleti-Lakshmi-Sowmya-sri` (not yet merged into `main` or `varshini-C-R`).
-  - Verified read-only compatibility of our loader and FEM solver against `blade_v1.npz` in scratch (`509` nodes, `765` triangles, 4 cooling holes, `energy_rel_res = 8.49e-15`, zero node reordering).
-  - Built a clearly labeled synthetic 2-hole fixture (`create_synthetic_holed_mesh_fixture`) in `varshini-C-R` matching Person 3's exact `.npz` schema and boundary tags.
+- Committed in `dd69099` (`feat(fem): implement blade-section solver and reference data pipeline`).
+
+### Day 7: Finalized Blade Validation, Multi-Condition Reference Suite & Sparse Sensors (`COMPLETE`)
 - **Files created/modified:**
-  - [`backend/numerical/mesh_utils.py`](backend/numerical/mesh_utils.py): added `BladeMeshData`, `blade_mesh_data_to_skfem`, `load_blade_mesh_npz`, `save_blade_mesh_npz`, `create_synthetic_holed_mesh_fixture`, `is_outer_boundary_tag`, `is_cooling_boundary_tag`.
-  - [`backend/numerical/boundary_conditions.py`](backend/numerical/boundary_conditions.py): mapped outer tags (`pressure_side`, `suction_side`, `leading_edge`, `trailing_edge`, `outer`) to `top_outer` (`h_g * h_scale`) and cooling tags (`hole_*`, `cooling_hole`) to `bottom_cooling` (`h_c`).
-  - [`backend/numerical/verification.py`](backend/numerical/verification.py) & [`backend/numerical/__init__.py`](backend/numerical/__init__.py): added `common_interior_points`, `run_blade_mesh_convergence`, `run_blade_timestep_convergence`, `generate_day6_blade_plots`.
-  - [`backend/data/generate_reference.py`](backend/data/generate_reference.py), [`backend/data/__init__.py`](backend/data/__init__.py), [`data_gen/generate_reference.py`](data_gen/generate_reference.py), [`data_gen/__init__.py`](data_gen/__init__.py), [`reference/README.md`](reference/README.md), [`.gitignore`](.gitignore): implemented Reference Dataset v1 pipeline with `[nt, nn]` `float64` fields, SHA-256 `config_hash`, seed, and companion JSON manifests.
-  - [`experiments/run_day6_blade_and_reference.py`](experiments/run_day6_blade_and_reference.py), [`experiments/results/day6_blade_validation.json`](experiments/results/day6_blade_validation.json), and 8 plots under `experiments/figures/day6_blade/`.
-  - [`backend/tests/test_blade_solver.py`](backend/tests/test_blade_solver.py) & [`backend/tests/test_reference_data.py`](backend/tests/test_reference_data.py).
-  - [`docs/fem_solver.md`](docs/fem_solver.md) & [`docs/verification_plan.md`](docs/verification_plan.md).
-- **Measured Day 6 results ([`day6_blade_validation.json`](experiments/results/day6_blade_validation.json)):**
-  - **Mesh convergence (synthetic 2-hole fixture, `1222` shared points, `dt = 0.25 s`, `t = 20 s`):** `coarse` (`297` nodes, `RMSE = 0.5829 K`) -> `medium` (`683` nodes, `RMSE = 0.2370 K`) -> `fine` (`1838` nodes, `RMSE = 0.0934 K`) vs `reference` (`3991` nodes); energy relative residual $\le 6.18 \times 10^{-14}$.
-  - **Time-step convergence (`1838` nodes, vs `dt_ref = 0.05 s`):** `dt = 1.0 -> 0.5 -> 0.25 -> 0.125 s` yields final RMSE `7.515 -> 3.613 -> 1.618 -> 0.609 K`.
-  - **Reference Dataset v1 (`reference_blade_fixture_nominal_v1.npz`):** `201` frames (`t in [0, 20 s]`) x `1838` nodes, `T in [300.0, 868.08] K`, `energy_balance_relative_residual = 3.77e-14`.
+  - [`backend/numerical/fem_solver.py`](backend/numerical/fem_solver.py): added strict Kelvin positivity checks (`T > 0 K`), `preserve_node_order`, and `all_finite` solver metadata.
+  - [`backend/numerical/verification.py`](backend/numerical/verification.py) & [`backend/numerical/__init__.py`](backend/numerical/__init__.py): added `blade_energy_balance.png` (9th required blade plot) and `plot_sensor_observations`.
+  - [`backend/data/generate_reference.py`](backend/data/generate_reference.py) & [`data_gen/generate_reference.py`](data_gen/generate_reference.py): added 5-scenario multi-condition Reference Dataset v1 suite (`build_default_reference_suite`, `generate_reference_suite`, `--suite`).
+  - [`backend/data/sensors.py`](backend/data/sensors.py) & [`data_gen/sensors.py`](data_gen/sensors.py): implemented `SensorLayout`, `sample_sensor_observations` (P1 interpolation + seeded Gaussian noise), `.to_observation_batch`, and CLI.
+  - [`backend/data/splits.py`](backend/data/splits.py) & [`backend/data/__init__.py`](backend/data/__init__.py): implemented disjoint spatial-block, temporal-interpolation, and temporal-extrapolation splits with training-only `NormalizationStats`.
+  - [`experiments/run_day7_validation_and_dataset.py`](experiments/run_day7_validation_and_dataset.py), [`experiments/results/day7_blade_and_dataset.json`](experiments/results/day7_blade_and_dataset.json), 10 PNG plots in `experiments/figures/day7_blade/`, and manifests in `reference/`.
+  - [`backend/tests/test_sensors_and_splits.py`](backend/tests/test_sensors_and_splits.py) & [`backend/tests/test_reference_data.py`](backend/tests/test_reference_data.py).
+  - [`docs/data_methodology.md`](docs/data_methodology.md), [`docs/day7_completion_report.md`](docs/day7_completion_report.md), [`docs/fem_solver.md`](docs/fem_solver.md), [`docs/plan.md`](docs/plan.md).
+- **Measured Day 7 artifacts (`reference/`):**
+  - 5-case Reference Dataset v1 suite (`201 x 1838` `float64`, ~`3.04 MB` each, energy rel. residual `3.34e-14` to `6.16e-14`): `nominal`, `high_conv`, `low_conv`, `hot_gas_ood`, `low_k`.
+  - 4 sparse noisy sensor datasets (`n=8, 16, 32`, `std=2.0, 5.0 K`, empirical stds `1.966`, `2.000`, `4.999`, `2.007 K`).
+  - Spatiotemporal split (`splits_nominal_v1.json`): `1717` train nodes, `121` holdout nodes, `107` train times, `22` val interp, `22` test interp, `50` test extrap (`t > 15 s`), training-only norm `T_mean=357.43 K`, `T_std=69.31 K`.
 
 ---
 
-## Open Issues & Decisions Needed
+## Open Issues & Dependencies
 
-1. **Person 3 `blade_v1.npz` merge timing:** `data/mesh/blade_v1.npz` is ready on `origin/Pasupuleti-Lakshmi-Sowmya-sri`; once merged to `main` / integrated, `data_gen.generate_reference --geometry blade_npz --mesh-npz data/mesh/blade_v1.npz` generates the official airfoil reference dataset with zero code changes.
-2. **Pre-existing 0-byte file:** `docs/development_roadmap.md` remains untouched at 0 bytes (`docs/plan.md` tracks the active roadmap).
+1. **Person 3 `blade_v1.npz` merge:** `data/mesh/blade_v1.npz` remains on `origin/Pasupuleti-Lakshmi-Sowmya-sri` (not yet merged to `main` or `varshini-C-R`); read-only scratch verification succeeded (`509` nodes, `765` tris, `energy_rel_res=8.49e-15`).
+2. **Pre-existing 0-byte file:** `docs/development_roadmap.md` remains untouched at 0 bytes (`docs/plan.md` holds the active roadmap).
 
 ---
 
-## Next Step (Day 7)
+## Next Step (Day 8 / M4–M5)
 
-- **Multi-Scenario Reference Datasets & Train/Validation/Test Splits (M3):** Generate Reference Dataset v1 across varied operating conditions ($h_{\text{scale}}, k, T_{\text{gas,peak}}, Q$), create sparse noisy sensor datasets at multiple densities and Gaussian noise levels, and build deterministic spatial-block, temporal-interpolation/extrapolation, and parametric-OOD splits with training-only normalization statistics before any ML training.
+- **Baseline Neural Network (M4) & Standard PINN Foundation (M5):** Implement `(x, y, t) -> T` MLP baselines (sensors-only and sensors+IC/BC) with evaluation metrics (`MAE`, `RMSE`, scaled relative $L_2$, max error, train/inference time) and checkpoint round-trip, followed by the standard `4x64` tanh PyTorch PINN (`L = lambda_d L_data + lambda_p L_phys + lambda_b L_bc + lambda_i L_ic`).

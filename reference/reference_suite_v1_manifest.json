@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "suite_name": "reference_suite_v1",
+  "n_cases": 5,
+  "is_numerical_reference": true,
+  "is_experimental_turbine_data": false,
+  "cases": [
+    {
+      "case_name": "blade_fixture_nominal",
+      "npz_file": "reference_blade_fixture_nominal_v1.npz",
+      "manifest_file": "reference_blade_fixture_nominal_v1_manifest.json",
+      "config_hash": "aacb4c247edc5e1f0b9ce61b8b259bfd3fd2baa9b630220b2ecc7593e340b544",
+      "n_frames": 201,
+      "n_nodes": 1838,
+      "h_scale": 1.0,
+      "peak_gas_temperature_K": 1400.0,
+      "k_W_per_mK": 20.0,
+      "temperature_stats_K": {
+        "min": 300.0,
+        "max": 868.0763455671452,
+        "final_mean": 644.6602876730326
+      },
+      "energy_balance_relative_residual": 3.768852167206673e-14
+    },
+    {
+      "case_name": "blade_fixture_high_conv",
+      "npz_file": "reference_blade_fixture_high_conv_v1.npz",
+      "manifest_file": "reference_blade_fixture_high_conv_v1_manifest.json",
+      "config_hash": "6e950978be5bdaea7b76831b58d762e60cbbe857e9591a00e9a79832532ba202",
+      "n_frames": 201,
+      "n_nodes": 1838,
+      "h_scale": 1.5,
+      "peak_gas_temperature_K": 1400.0,
+      "k_W_per_mK": 20.0,
+      "temperature_stats_K": {
+        "min": 300.0,
+        "max": 1006.8738400422636,
+        "final_mean": 747.0677800930688
+      },
+      "energy_balance_relative_residual": 3.344518934787126e-14
+    },
+    {
+      "case_name": "blade_fixture_low_conv",
+      "npz_file": "reference_blade_fixture_low_conv_v1.npz",
+      "manifest_file": "reference_blade_fixture_low_conv_v1_manifest.json",
+      "config_hash": "369f52b45805918d95dd1fe228893b1afc74ad46a883c1cd7db64bb7211cc41f",
+      "n_frames": 201,
+      "n_nodes": 1838,
+      "h_scale": 0.6,
+      "peak_gas_temperature_K": 1400.0,
+      "k_W_per_mK": 20.0,
+      "temperature_stats_K": {
+        "min": 300.0,
+        "max": 704.1027271505818,
+        "final_mean": 535.6215969421728
+      },
+      "energy_balance_relative_residual": 6.157806965955548e-14
+    },
+    {
+      "case_name": "blade_fixture_hot_gas_ood",
+      "npz_file": "reference_blade_fixture_hot_gas_ood_v1.npz",
+      "manifest_file": "reference_blade_fixture_hot_gas_ood_v1_manifest.json",
+      "config_hash": "df32ca81930efe78815574e6854d49c35f9a460b3b362b52381e4ae7ee22e47c",
+      "n_frames": 201,
+      "n_nodes": 1838,
+      "h_scale": 1.0,
+      "peak_gas_temperature_K": 1600.0,
+      "k_W_per_mK": 20.0,
+      "temperature_stats_K": {
+        "min": 300.0,
+        "max": 971.3629538520792,
+        "final_mean": 707.3257945226738
+      },
+      "energy_balance_relative_residual": 3.397008893184622e-14
+    },
+    {
+      "case_name": "blade_fixture_low_k",
+      "npz_file": "reference_blade_fixture_low_k_v1.npz",
+      "manifest_file": "reference_blade_fixture_low_k_v1_manifest.json",
+      "config_hash": "ead6a839b61d625eba0d6cb9a6bb5509ee32b3138575c7ebd199a67a7008145b",
+      "n_frames": 201,
+      "n_nodes": 1838,
+      "h_scale": 1.0,
+      "peak_gas_temperature_K": 1400.0,
+      "k_W_per_mK": 15.0,
+      "temperature_stats_K": {
+        "min": 300.0,
+        "max": 905.749337942124,
+        "final_mean": 637.8824479040138
+      },
+      "energy_balance_relative_residual": 4.713281680074136e-14
+    }
+  ]
+}

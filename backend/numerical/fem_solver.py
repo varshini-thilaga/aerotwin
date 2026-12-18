@@ -259,6 +259,8 @@ class FEMHeatSolver:
             else initial_temperature
         )
         T0_vec = evaluate_nodal_field(mesh, init_eval)
+        if np.any(T0_vec <= 0.0):
+            raise ValidationError("Initial temperatures in Kelvin must be strictly positive")
 
         T_history = np.empty((t_grid.size, basis.N), dtype=np.float64)
         T_history[0] = T0_vec
@@ -328,6 +330,8 @@ class FEMHeatSolver:
 
             if not np.all(np.isfinite(T_next)):
                 raise RuntimeError(f"Non-finite temperature encountered at t={t_next} s")
+            if np.any(T_next <= 0.0):
+                raise RuntimeError(f"Non-positive Kelvin temperature encountered at t={t_next} s")
             T_history[step_idx + 1] = T_next
 
             if cfg.compute_energy_balance:
@@ -405,6 +409,8 @@ class FEMHeatSolver:
             "t_max_s": t_max,
             "n_steps": n_steps,
             "n_dofs": int(basis.N),
+            "preserve_node_order": True,
+            "all_finite": bool(np.all(np.isfinite(T_history))),
             "mesh_fourier_number": float(mesh_fo),
             "wall_time_s": float(wall_time),
             "skfem_version": sf.__version__,
