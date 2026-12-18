@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
+import PointProbe from "./components/PointProbe";
 import TimeSlider from "./components/TimeSlider";
 import { cssGradient, rangeOf } from "./components/Colormap";
 import type { BladeData, Layer } from "./types";
@@ -13,6 +14,7 @@ export default function App() {
   const [layer, setLayer] = useState<Layer>("temperature");
   const [extruded, setExtruded] = useState(false);
   const [fixedRange, setFixedRange] = useState(true);
+  const [probe, setProbe] = useState<number | null>(null);
 
   useEffect(() => {
     fetch(FIXTURE_URL)
@@ -39,7 +41,7 @@ export default function App() {
         {data.synthetic && <p className="warn">Synthetic fixture data, not a model result</p>}
       </header>
 
-      <BladeViewer mesh={data} values={frames[frame]!} range={range} extruded={extruded} />
+      <BladeViewer mesh={data} values={frames[frame]!} range={range} extruded={extruded} onPick={setProbe} selected={probe} />
 
       <section className="controls">
         <label>
@@ -58,6 +60,20 @@ export default function App() {
           Fixed colour range
         </label>
       </section>
+
+      {probe != null && data.nodes[probe] ? (
+        <PointProbe
+          times={data.times}
+          temperature={data.temperature.map((f) => f[probe]!)}
+          std={data.std.map((f) => f[probe]!)}
+          node={probe}
+          x={data.nodes[probe]![0]}
+          y={data.nodes[probe]![1]}
+          currentTime={data.times[frame]!}
+        />
+      ) : (
+        <p className="hint">Click a point on the blade to see its temperature over time.</p>
+      )}
 
       <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { colorAt } from "./Colormap";
+import { nearestNode } from "./pick";
 import type { BladeData } from "../types";
 
 interface Props {
@@ -9,6 +10,8 @@ interface Props {
   values: number[];                 // [nn] per-vertex scalar
   range: [number, number];
   extruded: boolean;
+  onPick?: (node: number) => void;   // called with the nearest node when the blade is clicked
+  selected?: number | null;          // node to mark with a ring
 }
 
 const MM = 1000;                    // metres -> scene units (mm)
@@ -20,6 +23,7 @@ interface Scene3D {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   mesh?: THREE.Mesh;
+  marker?: THREE.Mesh;
   frontIndexCount: number;
   nn: number;
 }
@@ -59,10 +63,14 @@ function paint(geometry: THREE.BufferGeometry, values: number[], range: [number,
   attr.needsUpdate = true;
 }
 
-export default function BladeViewer({ mesh, values, range, extruded }: Props) {
+export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene3D | null>(null);
   const totalIdx = useRef(0);
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  const meshRef = useRef(mesh);
+  meshRef.current = mesh;
 
   // create renderer once
   useEffect(() => {
@@ -138,6 +146,56 @@ export default function BladeViewer({ mesh, values, range, extruded }: Props) {
     if (!st?.mesh) return;
     st.mesh.geometry.setDrawRange(0, extruded ? totalIdx.current : st.frontIndexCount);
   }, [mesh, extruded]);
+
+  // click to pick the nearest node (ignore drags used for orbiting)
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    const canvas = st.renderer.domElement;
+    const ray = new THREE.Raycaster();
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onUp = (e: PointerEvent) => {
+      if (!down || !st.mesh || !onPickRef.current) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 4) return;
+      const r = canvas.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, st.camera);
+      const hit = ray.intersectObject(st.mesh)[0];
+      if (!hit) return;
+      const i = nearestNode(meshRef.current.nodes, hit.point.x / MM, hit.point.y / MM);
+      if (i >= 0) onPickRef.current(i);
+    };
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointerup", onUp);
+    return () => {
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+    };
+  }, []);
+
+  // ring marking the selected node
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.marker) {
+      st.scene.remove(st.marker);
+      st.marker.geometry.dispose();
+      (st.marker.material as THREE.Material).dispose();
+      st.marker = undefined;
+    }
+    if (selected == null || !mesh.nodes[selected]) return;
+    const [x, y] = mesh.nodes[selected]!;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.7, 1.2, 28),
+      new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
+    );
+    ring.position.set(x * MM, y * MM, 0.2);
+    st.scene.add(ring);
+    st.marker = ring;
+  }, [mesh, selected]);
 
   return <div ref={host} className="viewer" aria-label="Blade section viewer" />;
 }

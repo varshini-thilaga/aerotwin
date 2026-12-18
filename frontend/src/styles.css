@@ -13,7 +13,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-.app { display: grid; grid-template-rows: auto 1fr auto auto auto; height: 100%; gap: 10px; padding: 14px 18px; }
+.app { display: grid; grid-template-rows: auto 1fr auto auto auto auto; height: 100%; gap: 10px; padding: 14px 18px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
 h1 { margin: 0; font-size: 20px; letter-spacing: 0.01em; }
 .note { margin: 0; color: var(--muted); }
@@ -32,3 +32,7 @@ select, input[type="range"] { font: inherit; }
 .timeslider label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
 .timeslider .grow { flex: 1 1 200px; }
 .timeslider button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); cursor: pointer; min-width: 74px; }
+.hint { margin: 0; color: var(--muted); font-size: 13px; }
+.probe { padding: 8px 12px 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.probe-title { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+.probe-plot { height: 200px; }
