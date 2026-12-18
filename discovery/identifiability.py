@@ -78,6 +78,8 @@ class ThermalProblemSpec:
     Lx_m: float = 0.02
     Ly_m: float = 0.01
     t_max_s: float = 20.0
+    x_min_m: float = 0.0
+    y_min_m: float = 0.0
     k_W_per_mK: float = 20.0
     rho_kg_per_m3: float = 8200.0
     cp_J_per_kgK: float = 500.0
@@ -92,6 +94,8 @@ class ThermalProblemSpec:
         _require_positive(self.Lx_m, "Lx_m")
         _require_positive(self.Ly_m, "Ly_m")
         _require_positive(self.t_max_s, "t_max_s")
+        _require_finite(self.x_min_m, "x_min_m")
+        _require_finite(self.y_min_m, "y_min_m")
         _require_positive(self.k_W_per_mK, "k_W_per_mK")
         _require_positive(self.rho_kg_per_m3, "rho_kg_per_m3")
         _require_positive(self.cp_J_per_kgK, "cp_J_per_kgK")
@@ -101,6 +105,16 @@ class ThermalProblemSpec:
         _require_positive(self.T_gas_K, "T_gas_K")
         _require_positive(self.T_cool_K, "T_cool_K")
         _require_finite(self.Q_W_per_m3, "Q_W_per_m3")
+
+    @property
+    def x_max_m(self) -> float:
+        """Upper spatial x bound in meters."""
+        return float(self.x_min_m + self.Lx_m)
+
+    @property
+    def y_max_m(self) -> float:
+        """Upper spatial y bound in meters."""
+        return float(self.y_min_m + self.Ly_m)
 
     @property
     def alpha_m2_per_s(self) -> float:
@@ -157,6 +171,8 @@ class ThermalProblemSpec:
             Lx_m=float(conditions.domain.Lx_m),
             Ly_m=float(conditions.domain.Ly_m),
             t_max_s=float(conditions.domain.t_max_s),
+            x_min_m=float(getattr(conditions.domain, "x_min_m", 0.0)),
+            y_min_m=float(getattr(conditions.domain, "y_min_m", 0.0)),
             k_W_per_mK=float(material.k_W_per_mK),
             rho_kg_per_m3=float(material.rho_kg_per_m3),
             cp_J_per_kgK=float(material.cp_J_per_kgK),
@@ -375,13 +391,27 @@ def _validate_coords_in_domain(
     t = _validate_1d_array(t_s, "t_s")
     if not (x.shape == y.shape == t.shape):
         raise ValueError(f"Coordinate shapes must match: x={x.shape}, y={y.shape}, t={t.shape}")
-    if np.any((x < 0.0) | (x > spec.Lx_m)):
-        raise ValueError(f"x_m must lie within [0, {spec.Lx_m}] m")
-    if np.any((y < 0.0) | (y > spec.Ly_m)):
-        raise ValueError(f"y_m must lie within [0, {spec.Ly_m}] m")
+    if np.any((x < spec.x_min_m) | (x > spec.x_max_m)):
+        raise ValueError(f"x_m must lie within [{spec.x_min_m}, {spec.x_max_m}] m")
+    if np.any((y < spec.y_min_m) | (y > spec.y_max_m)):
+        raise ValueError(f"y_m must lie within [{spec.y_min_m}, {spec.y_max_m}] m")
     if np.any((t < 0.0) | (t > spec.t_max_s)):
         raise ValueError(f"t_s must lie within [0, {spec.t_max_s}] s")
     return x, y, t
+
+
+def _eval_forward(
+    forward_fn: ForwardModelFn,
+    x_m: NDArray[np.float64],
+    y_m: NDArray[np.float64],
+    t_s: NDArray[np.float64],
+    spec: ThermalProblemSpec,
+) -> NDArray[np.float64]:
+    """Evaluate forward_fn and enforce matching 1D shape and finiteness."""
+    T = np.asarray(forward_fn(x_m, y_m, t_s, spec), dtype=np.float64)
+    if T.shape != x_m.shape or not np.all(np.isfinite(T)):
+        raise ValueError("forward_fn must return a finite 1D array matching coordinate shape")
+    return T
 
 
 def compute_sensitivity_matrix(
@@ -393,7 +423,7 @@ def compute_sensitivity_matrix(
     param_names: Sequence[str] = ("k_W_per_mK", "h_top_W_per_m2K"),
     *,
     rel_step: float = 1e-5,
-    abs_step: float = 1e-9,
+    abs_step: float = 1e-6,
 ) -> SensitivityResult:
     """Compute pointwise temperature Jacobian dT/dtheta via central finite differences."""
     names = _validate_param_names(param_names)
@@ -401,9 +431,7 @@ def compute_sensitivity_matrix(
     _require_positive(abs_step, "abs_step")
     x, y, t = _validate_coords_in_domain(x_m, y_m, t_s, base_spec)
 
-    T_nom = np.asarray(forward_fn(x, y, t, base_spec), dtype=np.float64)
-    if T_nom.shape != x.shape or not np.all(np.isfinite(T_nom)):
-        raise ValueError("forward_fn must return a finite 1D array matching coordinate shape")
+    T_nom = _eval_forward(forward_fn, x, y, t, base_spec)
 
     n_obs = x.size
     n_params = len(names)
@@ -417,13 +445,13 @@ def compute_sensitivity_matrix(
         if theta_j - step <= 0.0:
             # One-sided forward difference if central step would cross zero.
             spec_hi = base_spec.with_parameter(name, theta_j + step)
-            T_hi = np.asarray(forward_fn(x, y, t, spec_hi), dtype=np.float64)
+            T_hi = _eval_forward(forward_fn, x, y, t, spec_hi)
             deriv = (T_hi - T_nom) / step
         else:
             spec_hi = base_spec.with_parameter(name, theta_j + step)
             spec_lo = base_spec.with_parameter(name, theta_j - step)
-            T_hi = np.asarray(forward_fn(x, y, t, spec_hi), dtype=np.float64)
-            T_lo = np.asarray(forward_fn(x, y, t, spec_lo), dtype=np.float64)
+            T_hi = _eval_forward(forward_fn, x, y, t, spec_hi)
+            T_lo = _eval_forward(forward_fn, x, y, t, spec_lo)
             deriv = (T_hi - T_lo) / (2.0 * step)
         jacobian[:, j] = deriv
         norm_jacobian[:, j] = theta_j * deriv
@@ -507,11 +535,12 @@ def compute_fisher_information(
     eigvals = np.maximum(eigvals, 0.0)
     max_eig = float(np.max(eigvals))
     min_eig = float(np.min(eigvals))
-    tol = max(rank_tol * max(max_eig, 1.0), 1e-30)
+    # Scale rank tolerance with max_eig so uniform noise scaling leaves effective rank invariant.
+    tol = max(rank_tol * max_eig, 1e-30)
     effective_rank = int(np.sum(eigvals > tol))
 
-    if max_eig <= 1e-30 or min_eig <= tol:
-        cond = float("inf") if min_eig <= 1e-30 else max_eig / min_eig
+    if max_eig <= 1e-30 or min_eig <= 0.0:
+        cond = float("inf")
     else:
         cond = max_eig / min_eig
 
@@ -798,7 +827,7 @@ def analytical_robin_slab_temperature(
     ) / denom_ss
     b_ss_eta = slope_si * Ly
 
-    eta = y / Ly
+    eta = (y - spec.y_min_m) / Ly
     T_ss = a_ss + b_ss_eta * eta
 
     bi_cool = h_cool * Ly / k
@@ -897,6 +926,10 @@ def make_fem_solver_forward(
         t_grid = np.asarray(sol.t_s, dtype=np.float64)
         if t_grid.size == 0:
             raise ValueError("FEMSolution.t_s must be non-empty")
+        if np.any((t_s < t_grid[0] - 1e-12) | (t_s > t_grid[-1] + 1e-12)):
+            raise ValueError(
+                f"Observation t_s must lie within FEMSolution.t_s [{t_grid[0]}, {t_grid[-1]}] s"
+            )
         if t_grid.size == 1:
             return np.asarray(sol.evaluate_at_points(x_m, y_m, time_index=0), dtype=np.float64)
         out = np.empty_like(t_s, dtype=np.float64)
@@ -912,9 +945,26 @@ def make_fem_solver_forward(
             t_lo = float(t_grid[lo])
             t_hi = float(t_grid[hi])
             w = np.clip((t_s[mask] - t_lo) / max(t_hi - t_lo, 1e-15), 0.0, 1.0)
-            T_lo = np.asarray(sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=int(lo)))
-            T_hi = np.asarray(sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=hi))
-            out[mask] = (1.0 - w) * T_lo + w * T_hi
+            if np.all(w == 0.0):
+                out[mask] = np.asarray(
+                    sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=int(lo)),
+                    dtype=np.float64,
+                )
+            elif np.all(w == 1.0):
+                out[mask] = np.asarray(
+                    sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=hi),
+                    dtype=np.float64,
+                )
+            else:
+                T_lo = np.asarray(
+                    sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=int(lo)),
+                    dtype=np.float64,
+                )
+                T_hi = np.asarray(
+                    sol.evaluate_at_points(x_m[mask], y_m[mask], time_index=hi),
+                    dtype=np.float64,
+                )
+                out[mask] = (1.0 - w) * T_lo + w * T_hi
         return out
 
     return _forward

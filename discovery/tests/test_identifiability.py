@@ -15,11 +15,13 @@ from discovery.identifiability import (
     ObservationData,
     ThermalProblemSpec,
     analyze_identifiability,
+    analyze_observation_batch,
     analytical_robin_slab_temperature,
     compute_fisher_information,
     compute_sensitivity_matrix,
     estimate_parameters_nls,
     make_fem_solver_forward,
+    make_scientific_engine_forward,
 )
 
 
@@ -452,6 +454,191 @@ def test_make_fem_solver_forward_time_interpolation_and_wiring() -> None:
         corr_kh = res.correlation_between("k_W_per_mK", "h_top_W_per_m2K")
         assert corr_kh is not None
         assert abs(corr_kh) < 0.99
+    finally:
+        if prev_mod is None:
+            sys.modules.pop("backend.physics.types", None)
+        else:
+            sys.modules["backend.physics.types"] = prev_mod
+
+
+def test_noise_scaling_invariance_and_heteroscedastic_weights() -> None:
+    """Verify rank/cond/correlations are invariant to uniform noise scaling, and weights apply."""
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    y_grid, t_grid = np.meshgrid(
+        np.array([0.002, 0.005, 0.008, 0.010]),
+        np.array([1.0, 4.0, 10.0, 20.0]),
+        indexing="ij",
+    )
+    y_obs = y_grid.ravel()
+    t_obs = t_grid.ravel()
+    x_obs = np.full_like(y_obs, 0.01)
+
+    sens = compute_sensitivity_matrix(analytical_robin_slab_temperature, x_obs, y_obs, t_obs, spec)
+    res_unit = compute_fisher_information(sens, noise_std_K=1.0)
+    res_huge = compute_fisher_information(sens, noise_std_K=1e8)
+
+    assert res_huge.effective_rank == res_unit.effective_rank == 2
+    assert res_huge.condition_number == pytest.approx(res_unit.condition_number, rel=1e-10)
+    assert res_huge.correlation_matrix is not None and res_unit.correlation_matrix is not None
+    np.testing.assert_allclose(res_huge.correlation_matrix, res_unit.correlation_matrix, rtol=1e-10)
+    assert res_huge.crlb_std["k_W_per_mK"] == pytest.approx(
+        1e8 * res_unit.crlb_std["k_W_per_mK"], rel=1e-10
+    )
+
+    # Heteroscedastic: downweight half the sensors by 10x -> FIM smaller than uniform sigma=1
+    sigma_vec = np.where(np.arange(x_obs.size) % 2 == 0, 1.0, 10.0)
+    res_het = compute_fisher_information(sens, noise_std_K=sigma_vec)
+    assert res_het.crlb_std["k_W_per_mK"] > res_unit.crlb_std["k_W_per_mK"]
+    assert res_het.crlb_std["h_top_W_per_m2K"] > res_unit.crlb_std["h_top_W_per_m2K"]
+
+
+def test_nonzero_domain_origin_and_perturbed_forward_validation() -> None:
+    """Verify non-zero [x_min, y_min] bounds and perturbed forward NaN/shape rejection."""
+    spec_base = ThermalProblemSpec()
+    spec_shifted = ThermalProblemSpec(x_min_m=-0.01, y_min_m=-0.005)
+    x = np.array([0.005, 0.015], dtype=np.float64)
+    y = np.array([0.002, 0.008], dtype=np.float64)
+    t = np.array([2.0, 10.0], dtype=np.float64)
+
+    T_base = analytical_robin_slab_temperature(x, y, t, spec_base)
+    T_shifted = analytical_robin_slab_temperature(x - 0.01, y - 0.005, t, spec_shifted)
+    np.testing.assert_allclose(T_base, T_shifted, rtol=1e-12, atol=1e-12)
+
+    def _nan_on_perturb(
+        xm: np.ndarray, ym: np.ndarray, tm: np.ndarray, cand: ThermalProblemSpec
+    ) -> np.ndarray:
+        del ym, tm
+        if cand.k_W_per_mK != spec_base.k_W_per_mK:
+            return np.full_like(xm, np.nan)
+        return np.full_like(xm, 350.0)
+
+    with pytest.raises(ValueError, match="finite 1D array"):
+        compute_sensitivity_matrix(_nan_on_perturb, x, y, t, spec_base)
+
+
+def test_alpha_hcool_identifiability_and_aerotwin_batch_engine_adapters() -> None:
+    """Verify alpha/h_cool FIM, exact FEM t-bounds check, ObservationBatch, and engine wrapper."""
+    import sys
+    from types import ModuleType
+
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0, h_cool_W_per_m2K=500.0)
+    y_grid, t_grid = np.meshgrid(
+        np.array([0.0005, 0.003, 0.006, 0.0095]),
+        np.array([1.0, 5.0, 12.0, 20.0]),
+        indexing="ij",
+    )
+    y_obs = y_grid.ravel()
+    t_obs = t_grid.ravel()
+    x_obs = np.full_like(y_obs, 0.01)
+
+    res_three = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x_obs,
+        y_obs,
+        t_obs,
+        spec,
+        param_names=("alpha_m2_per_s", "h_top_W_per_m2K", "h_cool_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+    assert res_three.effective_rank == 3
+    assert res_three.correlation_matrix is not None
+    assert res_three.correlation_matrix.shape == (3, 3)
+
+    @dataclass(frozen=True)
+    class _MockDomain:
+        Lx_m: float = 0.02
+        Ly_m: float = 0.01
+        t_max_s: float = 20.0
+        x_min_m: float = 0.0
+        y_min_m: float = 0.0
+
+    @dataclass(frozen=True)
+    class _MockBoundary:
+        bc_type: str
+        h_W_per_m2K: float | None = None
+        T_inf_K: float | None = None
+
+    @dataclass(frozen=True)
+    class _MockMaterial:
+        k_W_per_mK: float
+        rho_kg_per_m3: float
+        cp_J_per_kgK: float
+
+    @dataclass(frozen=True)
+    class _MockConditions:
+        domain: _MockDomain
+        initial_temperature_K: float
+        peak_gas_temperature_K: float
+        h_scale: float
+        nominal_heat_source_W_per_m3: float
+        top_outer: _MockBoundary
+        bottom_cooling: _MockBoundary
+
+        @property
+        def effective_h_top_W_per_m2K(self) -> float | None:
+            if self.top_outer.h_W_per_m2K is None:
+                return None
+            return self.h_scale * self.top_outer.h_W_per_m2K
+
+    bc_enum = SimpleNamespace(ROBIN="robin", NEUMANN="neumann", DIRICHLET="dirichlet")
+    fake_pkg = ModuleType("backend.physics.types")
+    fake_pkg.BoundaryConditionType = bc_enum  # type: ignore[attr-defined]
+    fake_pkg.MaterialProperties = _MockMaterial  # type: ignore[attr-defined]
+
+    class _MockEngine:
+        def predict(
+            self,
+            xm: np.ndarray,
+            ym: np.ndarray,
+            tm: np.ndarray,
+            conditions: _MockConditions,
+            material: _MockMaterial,
+            *,
+            return_gradients: bool = True,
+            return_spread: bool = False,
+        ) -> SimpleNamespace:
+            del return_gradients, return_spread
+            cand_spec = ThermalProblemSpec.from_aerotwin_types(conditions, material)
+            return SimpleNamespace(
+                temperature_K=analytical_robin_slab_temperature(xm, ym, tm, cand_spec)
+            )
+
+    prev_mod = sys.modules.get("backend.physics.types")
+    sys.modules["backend.physics.types"] = fake_pkg
+    try:
+        cond = _MockConditions(
+            domain=_MockDomain(),
+            initial_temperature_K=300.0,
+            peak_gas_temperature_K=1400.0,
+            h_scale=1.0,
+            nominal_heat_source_W_per_m3=0.0,
+            top_outer=_MockBoundary(bc_type="robin", h_W_per_m2K=1000.0, T_inf_K=1400.0),
+            bottom_cooling=_MockBoundary(bc_type="robin", h_W_per_m2K=500.0, T_inf_K=300.0),
+        )
+        mat = _MockMaterial(k_W_per_mK=20.0, rho_kg_per_m3=8200.0, cp_J_per_kgK=500.0)
+        batch = SimpleNamespace(
+            x_m=x_obs,
+            y_m=y_obs,
+            t_s=t_obs,
+            temperature_K=analytical_robin_slab_temperature(x_obs, y_obs, t_obs, spec),
+            conditions=cond,
+            known_material=mat,
+            noise_std_K=1.0,
+        )
+        eng_fwd = make_scientific_engine_forward(_MockEngine(), cond)
+        res_batch = analyze_observation_batch(eng_fwd, batch)
+        assert res_batch.effective_rank == 2
+        assert res_batch.is_identifiable is True
+
+        # Verify FEM forward adapter rejects timestamps outside FEMSolution.t_s
+        short_sol = SimpleNamespace(
+            t_s=np.array([0.0, 5.0], dtype=np.float64),
+            evaluate_at_points=lambda xm, ym, time_index=-1: np.full_like(xm, 300.0),
+        )
+        short_solver = SimpleNamespace(solve=lambda *args, **kwargs: short_sol)
+        bad_fem_fwd = make_fem_solver_forward(short_solver, object(), cond)
+        with pytest.raises(ValueError, match="FEMSolution.t_s"):
+            bad_fem_fwd(x_obs[:2], y_obs[:2], np.array([1.0, 10.0]), spec)
     finally:
         if prev_mod is None:
             sys.modules.pop("backend.physics.types", None)
