@@ -188,6 +188,66 @@ class ErrorResponse(BaseModel):
     error_type: str
 
 
+class PointPredictionRequest(BaseModel):
+    """Request payload for pointwise 2D transient thermal prediction in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x_m: list[float] = Field(..., min_length=1, description="Spatial x coordinates in m")
+    y_m: list[float] = Field(..., min_length=1, description="Spatial y coordinates in m")
+    t_s: list[float] = Field(..., min_length=1, description="Time coordinates in s")
+    return_gradients: bool = Field(
+        default=True,
+        description="Include dT_dx_K_per_m, dT_dy_K_per_m, and dT_dt_K_per_s in response",
+    )
+    return_spread: bool = Field(
+        default=False,
+        description="Include ensemble_spread_K in response",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional SI material property overrides; uses default config when omitted",
+    )
+
+    @field_validator("x_m", "y_m", "t_s", mode="before")
+    @classmethod
+    def reject_bool_items(cls, values: Any) -> Any:
+        """Reject boolean coordinate entries before float coercion."""
+        return _reject_bool_sequence(values, "Coordinate")
+
+    @field_validator("x_m", "y_m", "t_s")
+    @classmethod
+    def check_finite_items(cls, values: list[float]) -> list[float]:
+        """Reject NaN or Inf values in coordinate vectors."""
+        return [_check_finite_float(val, "Coordinate") for val in values]
+
+    @model_validator(mode="after")
+    def validate_matching_lengths(self) -> PointPredictionRequest:
+        """Require x_m, y_m, and t_s to have identical lengths."""
+        if not (len(self.x_m) == len(self.y_m) == len(self.t_s)):
+            raise ValueError(
+                f"Coordinate vectors must have matching lengths: "
+                f"x_m={len(self.x_m)}, y_m={len(self.y_m)}, t_s={len(self.t_s)}"
+            )
+        return self
+
+
+class PointPredictionResponse(BaseModel):
+    """Pointwise prediction response aligned with PredictionResult in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    count: int
+    temperature_K: list[float]
+    dT_dx_K_per_m: list[float] | None = None
+    dT_dy_K_per_m: list[float] | None = None
+    dT_dt_K_per_s: list[float] | None = None
+    ensemble_spread_K: list[float] | None = None
+    units: dict[str, str]
+    metadata: ModelMetadataResponse
+
+
 class SensorObservationRecord(BaseModel):
     """Single sparse sensor observation record in SI units."""
 
