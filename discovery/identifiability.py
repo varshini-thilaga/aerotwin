@@ -441,7 +441,7 @@ def compute_sensitivity_matrix(
 
     for j, name in enumerate(names):
         theta_j = param_values[j]
-        step = max(rel_step * abs(theta_j), abs_step)
+        step = max(rel_step * abs(theta_j), 1e-15) if theta_j > 0.0 else abs_step
         if theta_j - step <= 0.0:
             # One-sided forward difference if central step would cross zero.
             spec_hi = base_spec.with_parameter(name, theta_j + step)
@@ -549,8 +549,8 @@ def compute_fisher_information(
     pairwise_corrs: dict[str, float] = {}
     if effective_rank == n_params and np.all(eigvals > 0.0):
         try:
-            # Invert via normalized FIM for numerical stability across SI parameter scales.
-            norm_cov = np.linalg.inv(norm_fim)
+            # Invert via normalized FIM eigendecomposition for stability across SI scales.
+            norm_cov = (eigvecs * (1.0 / eigvals)[None, :]) @ eigvecs.T
             norm_cov = 0.5 * (norm_cov + norm_cov.T)
             scales = sensitivity.param_values
             crlb_cov = np.outer(scales, scales) * norm_cov
@@ -558,6 +558,7 @@ def compute_fisher_information(
             denom = np.outer(stds, stds)
             with np.errstate(divide="ignore", invalid="ignore"):
                 corr = np.where(denom > 0.0, crlb_cov / denom, 0.0)
+            corr = np.clip(corr, -1.0, 1.0)
             np.fill_diagonal(corr, 1.0)
             corr_matrix = corr
             for i in range(n_params):
@@ -632,6 +633,7 @@ def analyze_identifiability(
     noise_std_K: float | NDArray[np.float64] = 1.0,
     *,
     rel_step: float = 1e-5,
+    abs_step: float = 1e-6,
     condition_threshold: float = 1e4,
     correlation_threshold: float = 0.95,
 ) -> FisherIdentifiabilityResult:
@@ -644,6 +646,7 @@ def analyze_identifiability(
         base_spec,
         param_names,
         rel_step=rel_step,
+        abs_step=abs_step,
     )
     return compute_fisher_information(
         sens,
