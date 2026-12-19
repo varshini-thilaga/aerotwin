@@ -17,6 +17,7 @@ from backend.app.main import app, create_app
 from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
+    PointPredictionResponse,
     SensorBatchListResponse,
     SensorIngestionResponse,
 )
@@ -74,6 +75,7 @@ def test_openapi_schema_exposes_routes() -> None:
     assert response.status_code == 200
     spec = response.json()
     assert "/health" in spec["paths"]
+    assert "/api/v1/predict" in spec["paths"]
     assert "/api/v1/predict/field" in spec["paths"]
     assert "/api/v1/sensors/ingest/csv" in spec["paths"]
     assert "/api/v1/sensors/ingest/json" in spec["paths"]
@@ -513,3 +515,85 @@ def test_sensor_batches_rejects_invalid_pagination_params(
     err = ErrorResponse.model_validate(response.json())
     assert err.error_type == "RequestValidationError"
     assert err.detail
+
+
+def test_pointwise_predict_matches_dummy_engine() -> None:
+    """Verify POST /api/v1/predict returns validated SI predictions matching DummyThermalEngine."""
+    payload = {
+        "x_m": [0.004, 0.010, 0.016],
+        "y_m": [0.002, 0.005, 0.008],
+        "t_s": [4.0, 10.0, 16.0],
+        "return_gradients": True,
+        "return_spread": True,
+    }
+    response = client.post("/api/v1/predict", json=payload)
+    assert response.status_code == 200
+    parsed = PointPredictionResponse.model_validate(response.json())
+    assert parsed.schema_version == INTERFACE_SCHEMA_VERSION
+    assert parsed.count == 3
+    assert parsed.units["temperature_K"] == UNITS["temperature"]
+    assert parsed.units["dT_dx_K_per_m"] == UNITS["temperature_gradient"]
+    assert parsed.metadata.is_dummy is True
+
+    runtime = get_scientific_runtime()
+    expected = runtime.engine.predict(
+        np.asarray(payload["x_m"], dtype=np.float64),
+        np.asarray(payload["y_m"], dtype=np.float64),
+        np.asarray(payload["t_s"], dtype=np.float64),
+        runtime.conditions,
+        runtime.material,
+        return_gradients=True,
+        return_spread=True,
+    )
+    np.testing.assert_allclose(parsed.temperature_K, expected.temperature_K)
+    assert parsed.dT_dx_K_per_m is not None and expected.dT_dx_K_per_m is not None
+    np.testing.assert_allclose(parsed.dT_dx_K_per_m, expected.dT_dx_K_per_m)
+    assert parsed.dT_dy_K_per_m is not None and expected.dT_dy_K_per_m is not None
+    np.testing.assert_allclose(parsed.dT_dy_K_per_m, expected.dT_dy_K_per_m)
+    assert parsed.dT_dt_K_per_s is not None and expected.dT_dt_K_per_s is not None
+    np.testing.assert_allclose(parsed.dT_dt_K_per_s, expected.dT_dt_K_per_s)
+    assert parsed.ensemble_spread_K is not None and expected.ensemble_spread_K is not None
+    np.testing.assert_allclose(parsed.ensemble_spread_K, expected.ensemble_spread_K)
+
+
+def test_pointwise_predict_without_optional_outputs_and_with_material_override() -> None:
+    """Verify optional gradient/spread omission and material overrides on POST /api/v1/predict."""
+    payload = {
+        "x_m": [0.005, 0.015],
+        "y_m": [0.002, 0.008],
+        "t_s": [5.0, 15.0],
+        "return_gradients": False,
+        "return_spread": False,
+        "material": {
+            "k_W_per_mK": 25.0,
+            "rho_kg_per_m3": 8000.0,
+            "cp_J_per_kgK": 520.0,
+        },
+    }
+    response = client.post("/api/v1/predict", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    parsed = PointPredictionResponse.model_validate(body)
+    assert parsed.count == 2
+    assert set(body.keys()) == {"schema_version", "count", "temperature_K", "units", "metadata"}
+
+
+def test_pointwise_predict_rejects_invalid_and_out_of_domain_requests() -> None:
+    """Verify POST /api/v1/predict rejects malformed schemas and out-of-domain coordinates."""
+    schema_bad_payloads: list[dict[str, Any]] = [
+        {"x_m": [], "y_m": [], "t_s": []},
+        {"x_m": [0.005, 0.01], "y_m": [0.002], "t_s": [1.0, 2.0]},
+        {"x_m": [True], "y_m": [0.002], "t_s": [1.0]},
+        {"x_m": [0.005], "y_m": [0.002], "t_s": [1.0], "extra": 1},
+    ]
+    for bad in schema_bad_payloads:
+        res = client.post("/api/v1/predict", json=bad)
+        assert res.status_code == 422
+        assert ErrorResponse.model_validate(res.json()).error_type == "RequestValidationError"
+
+    out_of_domain = {"x_m": [0.05], "y_m": [0.005], "t_s": [10.0]}
+    res_domain = client.post("/api/v1/predict", json=out_of_domain)
+    assert res_domain.status_code == 422
+    err_domain = ErrorResponse.model_validate(res_domain.json())
+    assert err_domain.error_type == "ValidationError"
+    assert "x_m" in err_domain.detail

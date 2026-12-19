@@ -17,6 +17,8 @@ from backend.app.schemas import (
     FieldPredictionResponse,
     HealthResponse,
     MaterialPropertiesRequest,
+    PointPredictionRequest,
+    PointPredictionResponse,
     SensorBatchListResponse,
     SensorCsvIngestionRequest,
     SensorIngestionResponse,
@@ -158,6 +160,49 @@ def create_app() -> FastAPI:
             schema_version=meta.schema_version,
             export_format_version=EXPORT_FORMAT_VERSION,
         )
+
+    @application.post(
+        "/api/v1/predict",
+        response_model=PointPredictionResponse,
+        response_model_exclude_none=True,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["prediction"],
+    )
+    def predict_pointwise(
+        payload: PointPredictionRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Predict temperature and optional gradients/spread at pointwise SI coordinates."""
+        material = _resolve_material(payload.material, runtime.material)
+        result = runtime.engine.predict(
+            np.asarray(payload.x_m, dtype=np.float64),
+            np.asarray(payload.y_m, dtype=np.float64),
+            np.asarray(payload.t_s, dtype=np.float64),
+            runtime.conditions,
+            material,
+            return_gradients=payload.return_gradients,
+            return_spread=payload.return_spread,
+        )
+        response: dict[str, object] = {
+            "schema_version": result.schema_version,
+            "count": int(result.temperature_K.size),
+            "temperature_K": result.temperature_K.tolist(),
+            "units": dict(result.units),
+            "metadata": result.metadata.to_dict(),
+        }
+        if result.dT_dx_K_per_m is not None:
+            response["dT_dx_K_per_m"] = result.dT_dx_K_per_m.tolist()
+        if result.dT_dy_K_per_m is not None:
+            response["dT_dy_K_per_m"] = result.dT_dy_K_per_m.tolist()
+        if result.dT_dt_K_per_s is not None:
+            response["dT_dt_K_per_s"] = result.dT_dt_K_per_s.tolist()
+        if result.ensemble_spread_K is not None:
+            response["ensemble_spread_K"] = result.ensemble_spread_K.tolist()
+        return response
 
     @application.post(
         "/api/v1/predict/field",
