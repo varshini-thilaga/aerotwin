@@ -644,3 +644,53 @@ def test_alpha_hcool_identifiability_and_aerotwin_batch_engine_adapters() -> Non
             sys.modules.pop("backend.physics.types", None)
         else:
             sys.modules["backend.physics.types"] = prev_mod
+
+
+def test_alpha_fd_chain_rule_and_single_and_zero_fim_edge_cases() -> None:
+    """Verify small-scale alpha FD matches exact chain rule and handles 1D/zero FIMs."""
+    spec = ThermalProblemSpec(k_W_per_mK=20.0, rho_kg_per_m3=8200.0, cp_J_per_kgK=500.0)
+    x = np.full(4, 0.01, dtype=np.float64)
+    y = np.array([0.002, 0.004, 0.006, 0.008], dtype=np.float64)
+    t = np.array([1.0, 4.0, 10.0, 18.0], dtype=np.float64)
+
+    # For pure diffusivity, dT/dalpha must equal (rho * cp) * dT/dk with <1e-5 relative error
+    s_k = compute_sensitivity_matrix(
+        _pure_diffusivity_forward, x, y, t, spec, param_names=("k_W_per_mK",)
+    )
+    s_alpha = compute_sensitivity_matrix(
+        _pure_diffusivity_forward, x, y, t, spec, param_names=("alpha_m2_per_s",)
+    )
+    np.testing.assert_allclose(
+        s_alpha.jacobian[:, 0],
+        spec.rho_cp_J_per_m3K * s_k.jacobian[:, 0],
+        rtol=1e-6,
+        atol=1e-4,
+    )
+    np.testing.assert_allclose(s_alpha.normalized_jacobian, s_k.normalized_jacobian, rtol=1e-6)
+
+    # 1x1 identifiable FIM
+    res_1d = compute_fisher_information(s_k, noise_std_K=1.0)
+    assert res_1d.effective_rank == 1
+    assert res_1d.condition_number == pytest.approx(1.0)
+    assert res_1d.correlation_matrix is not None
+    assert res_1d.correlation_matrix.shape == (1, 1)
+    assert res_1d.correlation_matrix[0, 0] == pytest.approx(1.0)
+    assert res_1d.pairwise_correlations == {}
+    assert res_1d.is_identifiable is True
+
+    # Zero-sensitivity edge case at t == 0 (T = T0 independent of k and h)
+    t_zero = np.zeros(4, dtype=np.float64)
+    res_zero = analyze_identifiability(
+        analytical_robin_slab_temperature,
+        x,
+        y,
+        t_zero,
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+        noise_std_K=1.0,
+    )
+    assert res_zero.effective_rank == 0
+    assert math.isinf(res_zero.condition_number)
+    assert res_zero.crlb_covariance is None
+    assert res_zero.correlation_matrix is None
+    assert res_zero.is_identifiable is False
