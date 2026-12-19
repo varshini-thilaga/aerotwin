@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
-import PointProbe from "./components/PointProbe";
-import TimeSlider from "./components/TimeSlider";
 import { cssGradient, rangeOf } from "./components/Colormap";
+import LayerPanel, { type Overlays } from "./components/LayerPanel";
+import PointProbe from "./components/PointProbe";
+import SensorReadout from "./components/SensorReadout";
+import TimeSlider from "./components/TimeSlider";
+import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer } from "./types";
 
 const FIXTURE_URL = "/fixtures/blade_v1_fixture.json";
@@ -15,6 +18,7 @@ export default function App() {
   const [extruded, setExtruded] = useState(false);
   const [fixedRange, setFixedRange] = useState(true);
   const [probe, setProbe] = useState<number | null>(null);
+  const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false });
 
   useEffect(() => {
     fetch(FIXTURE_URL)
@@ -22,6 +26,9 @@ export default function App() {
       .then(setData)
       .catch((e: Error) => setError(`Could not load ${FIXTURE_URL}: ${e.message}. Run geometry/export_fixture.py first.`));
   }, []);
+
+  const sensors = useMemo(() => (data ? snapSensors(data.nodes, PLACEHOLDER_SENSORS) : []), [data]);
+  const markers = useMemo(() => (overlays.sensors ? sensors : []), [overlays.sensors, sensors]);
 
   const frames = data ? data[layer] : null;
   const range = useMemo<[number, number]>(() => {
@@ -32,7 +39,6 @@ export default function App() {
   if (error) return <p className="state">{error}</p>;
   if (!data || !frames) return <p className="state">Loading blade section…</p>;
 
-  const unit = "K";
   return (
     <main className="app">
       <header>
@@ -41,25 +47,37 @@ export default function App() {
         {data.synthetic && <p className="warn">Synthetic fixture data, not a model result</p>}
       </header>
 
-      <BladeViewer mesh={data} values={frames[frame]!} range={range} extruded={extruded} onPick={setProbe} selected={probe} />
+      <BladeViewer
+        mesh={data}
+        values={frames[frame]!}
+        range={range}
+        extruded={extruded}
+        onPick={setProbe}
+        selected={probe}
+        sensors={markers}
+        showBoundaries={overlays.boundaries}
+      />
 
-      <section className="controls">
-        <label>
-          Layer
-          <select value={layer} onChange={(e) => setLayer(e.target.value as Layer)}>
-            <option value="temperature">Temperature</option>
-            <option value="std">Uncertainty (std)</option>
-          </select>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={extruded} onChange={(e) => setExtruded(e.target.checked)} />
-          Extrude
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={fixedRange} onChange={(e) => setFixedRange(e.target.checked)} />
-          Fixed colour range
-        </label>
-      </section>
+      <LayerPanel
+        layer={layer}
+        onLayer={setLayer}
+        overlays={overlays}
+        onOverlays={setOverlays}
+        extruded={extruded}
+        onExtruded={setExtruded}
+        fixedRange={fixedRange}
+        onFixedRange={setFixedRange}
+      />
+
+      {overlays.sensors && (
+        <SensorReadout
+          sensors={sensors}
+          values={frames[frame]!}
+          unit="K"
+          selected={probe}
+          onSelect={setProbe}
+        />
+      )}
 
       {probe != null && data.nodes[probe] ? (
         <PointProbe
@@ -72,15 +90,15 @@ export default function App() {
           currentTime={data.times[frame]!}
         />
       ) : (
-        <p className="hint">Click a point on the blade to see its temperature over time.</p>
+        <p className="hint">Click a point on the blade, or a sensor chip, to see its temperature over time.</p>
       )}
 
       <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
 
       <footer className="legend">
-        <span>{range[0].toFixed(0)} {unit}</span>
+        <span>{range[0].toFixed(0)} K</span>
         <div className="bar" style={{ background: cssGradient() }} />
-        <span>{range[1].toFixed(0)} {unit}</span>
+        <span>{range[1].toFixed(0)} K</span>
       </footer>
     </main>
   );

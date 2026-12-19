@@ -12,10 +12,24 @@ interface Props {
   extruded: boolean;
   onPick?: (node: number) => void;   // called with the nearest node when the blade is clicked
   selected?: number | null;          // node to mark with a ring
+  sensors?: { x: number; y: number }[];  // sensor positions in metres, drawn as markers
+  showBoundaries?: boolean;          // draw boundary edges as lines
 }
 
 const MM = 1000;                    // metres -> scene units (mm)
 const DEPTH_MM = 12;                // extrusion depth, visualisation only
+
+const NO_SENSORS: { x: number; y: number }[] = [];
+
+function disposeObject(obj: THREE.Object3D) {
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+    else mat?.dispose();
+  });
+}
 
 interface Scene3D {
   renderer: THREE.WebGLRenderer;
@@ -24,6 +38,8 @@ interface Scene3D {
   controls: OrbitControls;
   mesh?: THREE.Mesh;
   marker?: THREE.Mesh;
+  sensorGroup?: THREE.Group;
+  boundaryLines?: THREE.LineSegments;
   frontIndexCount: number;
   nn: number;
 }
@@ -63,7 +79,7 @@ function paint(geometry: THREE.BufferGeometry, values: number[], range: [number,
   attr.needsUpdate = true;
 }
 
-export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null }: Props) {
+export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null, sensors = NO_SENSORS, showBoundaries = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene3D | null>(null);
   const totalIdx = useRef(0);
@@ -196,6 +212,51 @@ export default function BladeViewer({ mesh, values, range, extruded, onPick, sel
     st.scene.add(ring);
     st.marker = ring;
   }, [mesh, selected]);
+
+  // sensor markers
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.sensorGroup) {
+      st.scene.remove(st.sensorGroup);
+      disposeObject(st.sensorGroup);
+      st.sensorGroup = undefined;
+    }
+    if (sensors.length === 0) return;
+    const group = new THREE.Group();
+    for (const { x, y } of sensors) {
+      const rim = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshBasicMaterial({ color: 0x111827 }));
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), new THREE.MeshBasicMaterial({ color: 0x14a37f }));
+      rim.position.set(x * MM, y * MM, 0.3);
+      disc.position.set(x * MM, y * MM, 0.35);
+      group.add(rim, disc);
+    }
+    st.scene.add(group);
+    st.sensorGroup = group;
+  }, [sensors]);
+
+  // boundary edge lines
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.boundaryLines) {
+      st.scene.remove(st.boundaryLines);
+      disposeObject(st.boundaryLines);
+      st.boundaryLines = undefined;
+    }
+    if (!showBoundaries) return;
+    const pts = new Float32Array(mesh.boundary_edges.length * 6);
+    mesh.boundary_edges.forEach(([a, b], k) => {
+      const [ax, ay] = mesh.nodes[a]!;
+      const [bx, by] = mesh.nodes[b]!;
+      pts.set([ax * MM, ay * MM, 0.1, bx * MM, by * MM, 0.1], k * 6);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x111827 }));
+    st.scene.add(lines);
+    st.boundaryLines = lines;
+  }, [mesh, showBoundaries]);
 
   return <div ref={host} className="viewer" aria-label="Blade section viewer" />;
 }

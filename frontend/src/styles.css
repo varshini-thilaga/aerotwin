@@ -13,12 +13,12 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-.app { display: grid; grid-template-rows: auto 1fr auto auto auto auto; height: 100%; gap: 10px; padding: 14px 18px; }
+.app { display: flex; flex-direction: column; min-height: 100%; gap: 10px; padding: 14px 18px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
 h1 { margin: 0; font-size: 20px; letter-spacing: 0.01em; }
 .note { margin: 0; color: var(--muted); }
 .warn { margin: 0; color: var(--warn); }
-.viewer { min-height: 240px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
+.viewer { flex: 1 1 260px; min-height: 260px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 22px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .controls label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
 .controls .grow { flex: 1 1 220px; }
@@ -36,3 +36,9 @@ select, input[type="range"] { font: inherit; }
 .probe { padding: 8px 12px 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .probe-title { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .probe-plot { height: 200px; }
+.sensors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chip { display: flex; align-items: baseline; gap: 8px; font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.chip.active { border-color: #2b7bd6; box-shadow: 0 0 0 1px #2b7bd6; }
+.chip-id { font-weight: 600; }
+.chip-label { color: var(--muted); }
+.chip-val { font-variant-numeric: tabular-nums; }
