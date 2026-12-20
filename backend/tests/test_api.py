@@ -20,6 +20,7 @@ from backend.app.schemas import (
     PointPredictionResponse,
     SensorBatchListResponse,
     SensorIngestionResponse,
+    ThermalAnalysisResponse,
 )
 from backend.inference import (
     EXPORT_FORMAT_VERSION,
@@ -27,6 +28,7 @@ from backend.inference import (
     ConfigurationError,
     FieldGridSpec,
     SchemaVersionError,
+    ThermalThresholds,
     load_temperature_field_json,
 )
 from backend.physics import UNITS
@@ -77,6 +79,7 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/health" in spec["paths"]
     assert "/api/v1/predict" in spec["paths"]
     assert "/api/v1/predict/field" in spec["paths"]
+    assert "/api/v1/analyze/thermal" in spec["paths"]
     assert "/api/v1/sensors/ingest/csv" in spec["paths"]
     assert "/api/v1/sensors/ingest/json" in spec["paths"]
     assert "/api/v1/sensors/batches" in spec["paths"]
@@ -593,6 +596,116 @@ def test_pointwise_predict_rejects_invalid_and_out_of_domain_requests() -> None:
 
     out_of_domain = {"x_m": [0.05], "y_m": [0.005], "t_s": [10.0]}
     res_domain = client.post("/api/v1/predict", json=out_of_domain)
+    assert res_domain.status_code == 422
+    err_domain = ErrorResponse.model_validate(res_domain.json())
+    assert err_domain.error_type == "ValidationError"
+    assert "x_m" in err_domain.detail
+
+
+def test_analyze_thermal_matches_dummy_engine() -> None:
+    """Verify POST /api/v1/analyze/thermal matches DummyThermalEngine.analyze_thermal()."""
+    payload = {
+        "x_m": [0.0, 0.005, 0.01, 0.015, 0.02],
+        "y_m": [0.0, 0.003, 0.006, 0.01],
+        "t_s": [0.0, 10.0, 20.0],
+        "return_spread": True,
+    }
+    response = client.post("/api/v1/analyze/thermal", json=payload)
+    assert response.status_code == 200
+    parsed = ThermalAnalysisResponse.model_validate(response.json())
+    assert parsed.schema_version == INTERFACE_SCHEMA_VERSION
+    assert parsed.t_s == payload["t_s"]
+    assert parsed.thresholds_used.is_illustrative is True
+    assert parsed.metadata.is_dummy is True
+    assert parsed.units["max_temperature_K"] == UNITS["temperature"]
+    assert parsed.units["max_gradient_K_per_m"] == UNITS["temperature_gradient"]
+
+    runtime = get_scientific_runtime()
+    grid = FieldGridSpec(
+        x_m=np.asarray(payload["x_m"], dtype=np.float64),
+        y_m=np.asarray(payload["y_m"], dtype=np.float64),
+        t_s=np.asarray(payload["t_s"], dtype=np.float64),
+        domain=runtime.conditions.domain,
+    )
+    field = runtime.engine.predict_field(
+        grid,
+        runtime.conditions,
+        runtime.material,
+        return_gradients=True,
+        return_spread=True,
+    )
+    expected = runtime.engine.analyze_thermal(field)
+    assert parsed.max_temperature_K == pytest.approx(expected.max_temperature_K)
+    assert parsed.min_temperature_K == pytest.approx(expected.min_temperature_K)
+    assert parsed.max_gradient_K_per_m == pytest.approx(expected.max_gradient_K_per_m)
+    np.testing.assert_allclose(parsed.hotspot_coordinates_m, expected.hotspot_coordinates_m)
+    np.testing.assert_allclose(
+        parsed.max_gradient_coordinates_m, expected.max_gradient_coordinates_m
+    )
+    np.testing.assert_allclose(parsed.spatial_variation_K, expected.spatial_variation_K)
+    assert parsed.severity == expected.severity
+    assert parsed.flags.model_dump() == expected.flags
+
+
+def test_analyze_thermal_with_custom_thresholds_triggers_flags() -> None:
+    """Verify custom illustrative thresholds control diagnostic flags and severity."""
+    payload = {
+        "x_m": [0.0, 0.01, 0.02],
+        "y_m": [0.0, 0.005, 0.01],
+        "t_s": [0.0, 10.0, 20.0],
+        "return_spread": True,
+        "thresholds": {
+            "max_temperature_K": 900.0,
+            "max_gradient_K_per_m": 10_000.0,
+            "max_deviation_K": 50.0,
+            "max_uncertainty_K": 10.0,
+            "is_illustrative": True,
+        },
+    }
+    response = client.post("/api/v1/analyze/thermal", json=payload)
+    assert response.status_code == 200
+    parsed = ThermalAnalysisResponse.model_validate(response.json())
+    assert parsed.flags.high_temperature is True
+    assert parsed.flags.high_gradient is True
+    assert parsed.flags.high_uncertainty is True
+    assert parsed.flags.reference_deviation is False
+    assert parsed.severity == "critical"
+    assert (
+        parsed.thresholds_used.max_temperature_K
+        == ThermalThresholds(max_temperature_K=900.0).max_temperature_K
+    )
+
+
+def test_analyze_thermal_rejects_invalid_thresholds_and_out_of_domain_grid() -> None:
+    """Verify non-illustrative thresholds, negative thresholds, and invalid grids return 422."""
+    non_illustrative = {
+        "x_m": [0.0, 0.02],
+        "y_m": [0.0, 0.01],
+        "t_s": [0.0, 20.0],
+        "thresholds": {"is_illustrative": False},
+    }
+    res_non_ill = client.post("/api/v1/analyze/thermal", json=non_illustrative)
+    assert res_non_ill.status_code == 422
+    assert ErrorResponse.model_validate(res_non_ill.json()).error_type == "ValidationError"
+
+    bad_threshold = {
+        "x_m": [0.0, 0.02],
+        "y_m": [0.0, 0.01],
+        "t_s": [0.0, 20.0],
+        "thresholds": {"max_temperature_K": -100.0},
+    }
+    res_bad_thresh = client.post("/api/v1/analyze/thermal", json=bad_threshold)
+    assert res_bad_thresh.status_code == 422
+    assert (
+        ErrorResponse.model_validate(res_bad_thresh.json()).error_type == "RequestValidationError"
+    )
+
+    out_of_domain = {
+        "x_m": [0.0, 0.05],
+        "y_m": [0.0, 0.01],
+        "t_s": [0.0, 20.0],
+    }
+    res_domain = client.post("/api/v1/analyze/thermal", json=out_of_domain)
     assert res_domain.status_code == 422
     err_domain = ErrorResponse.model_validate(res_domain.json())
     assert err_domain.error_type == "ValidationError"
