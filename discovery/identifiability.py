@@ -680,7 +680,16 @@ def estimate_parameters_nls(
     if bounds is not None:
         bound_map.update(bounds)
 
-    u0 = np.array([math.log(initial_spec.get_parameter(name)) for name in names], dtype=np.float64)
+    init_vals: list[float] = []
+    for name in names:
+        val = initial_spec.get_parameter(name)
+        if val <= 0.0:
+            raise ValueError(
+                f"Initial parameter {name!r} must be strictly positive for log optimization, "
+                f"got {val}"
+            )
+        init_vals.append(math.log(val))
+    u0 = np.array(init_vals, dtype=np.float64)
     lo = np.empty(len(names), dtype=np.float64)
     hi = np.empty(len(names), dtype=np.float64)
     for idx, name in enumerate(names):
@@ -694,7 +703,7 @@ def estimate_parameters_nls(
     def _residuals(u: NDArray[np.float64]) -> NDArray[np.float64]:
         updates = {name: math.exp(float(u[i])) for i, name in enumerate(names)}
         cand_spec = initial_spec.with_parameters(updates)
-        pred = np.asarray(forward_fn(x, y, t, cand_spec), dtype=np.float64)
+        pred = _eval_forward(forward_fn, x, y, t, cand_spec)
         return (pred - observations.temperature_K) / noise
 
     opt = optimize.least_squares(
@@ -709,7 +718,7 @@ def estimate_parameters_nls(
     )
     est_updates = {name: math.exp(float(opt.x[i])) for i, name in enumerate(names)}
     est_spec = initial_spec.with_parameters(est_updates)
-    pred_final = np.asarray(forward_fn(x, y, t, est_spec), dtype=np.float64)
+    pred_final = _eval_forward(forward_fn, x, y, t, est_spec)
     rms_K = float(np.sqrt(np.mean((pred_final - observations.temperature_K) ** 2)))
 
     ident = analyze_identifiability(

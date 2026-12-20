@@ -1,7 +1,7 @@
 # AeroTwin — Person 2 Identifiability Analysis Methodology & Plan
 
 - **Owner:** Person 2 (`nehamadhushalini`) — Inverse Estimation & Identifiability Analysis
-- **Status:** Initial methodology & plan (pre-M2 numerical solver; ready for review before M2/M7 integration)
+- **Status:** Core FIM module implemented & verified (`14 passed` in `discovery/tests/test_identifiability.py`); live Person 1 FEM execution pending merge of `origin/varshini-C-R` into `main`
 - **Primary References:**
   - [`docs/scientific_spec.md`](scientific_spec.md)
   - [`docs/interfaces.md`](interfaces.md)
@@ -21,11 +21,11 @@ Before building solver-coupled inverse estimators, Person 1's interface and solv
 1. **Ready (M1 Interface Contracts):**
    - Canonical SI dataclasses (`DomainSpec`, `MaterialProperties`, `ReferenceScales`, `BoundarySpec`, `ThermalConditions`) in `backend/physics/types.py`.
    - Typed inverse contracts (`ObservationBatch`, `ParameterEstimateResult`, `TrainableParameterInfo`, `ScientificEngine.estimate_parameters`) in `backend/inference/contracts.py`.
-2. **Not Yet Ready (M2 Solver & M7 Inverse Engine):**
-   - `backend/numerical/` (Person 1's M2 2D `float64` reference solver) is `PENDING` per `PROGRESS.md` and `docs/plan.md`.
+2. **Person 1 FEM Solver & Reference Data (`origin/varshini-C-R` @ `7b0fe7a`):**
+   - Person 1's `FEMHeatSolver` (`backend/numerical/fem_solver.py`), `BoundaryConditionSet` (`backend/numerical/boundary_conditions.py`), shifted `DomainSpec(x_min_m, y_min_m)`, and `SensorObservationDataset.to_observation_batch()` (`backend/data/sensors.py`) are implemented on `origin/varshini-C-R` (pending merge into `main`; `scikit-fem` and `torch` are not yet installed in the local Python 3.14.5 runtime).
    - `DummyThermalEngine` (`backend/inference/dummy.py`, `is_dummy=True`) evaluates a fixed analytical surrogate independent of $k$, $\alpha$, and $h$, and returns `fisher_condition_number = nan` with `converged = False`.
 
-Accordingly, the methodology below is **solver-agnostic**: it defines a clean forward-evaluation interface that runs immediately against an exact analytical transient Robin-slab benchmark (`discovery/identifiability.py`) and connects without modification to Person 1's M2 reference solver (and M7 inverse PINN) once merged.
+Accordingly, [`discovery/identifiability.py`](../discovery/identifiability.py) is **solver-agnostic**: it runs immediately against the exact analytical transient Robin-slab benchmark (`analytical_robin_slab_temperature`) and plugs directly into Person 1's `FEMHeatSolver` (`make_fem_solver_forward`), `ScientificEngine` (`make_scientific_engine_forward`), and `ObservationBatch` (`analyze_observation_batch`) without inventing new solver interfaces.
 
 ---
 
@@ -145,8 +145,59 @@ Once Person 1's M2 2D reference solver lands in `backend/numerical/` (and alongs
 
 ---
 
-## 6. Deliverables & Guardrails
+## 6. Implementation Details (`discovery/identifiability.py`)
 
-- **Plan & Methodology:** `docs/person2_identifiability_plan.md` (this document).
-- **Solver-Agnostic Prototype & Tests:** `discovery/identifiability.py` and `discovery/tests/test_identifiability.py` (using only NumPy/SciPy + clean adapter to `backend.inference.contracts`).
-- **Next Integration Milestone (M7):** Wrap Person 1's M2 numerical solver (and M5–M10 inverse PINN) via `ForwardModelFn` / `ScientificEngine.estimate_parameters` without modifying teammates' `backend/physics/`, `backend/numerical/`, or `backend/app/` modules unless agreed via interface review.
+### 6.1 Implemented Components & Numerical Safeguards
+
+- **Problem & Observation Containers:** `ThermalProblemSpec` (supporting shifted domains `[x_min_m, x_max_m] x [y_min_m, y_max_m]` and conversions via `from_aerotwin_types`) and `ObservationData` (supporting scalar or per-sensor `noise_std_K` and `from_observation_batch`).
+- **Finite-Difference Sensitivities (`compute_sensitivity_matrix`):**
+  - Central finite differences with parameter-scaled step $\Delta \theta_j = \max(\epsilon_{\text{rel}} |\theta_j|, 10^{-15})$ for $\theta_j > 0$ (preserving accuracy for small parameters like $\alpha \sim 4.88 \times 10^{-6}\text{ m}^2/\text{s}$) and one-sided forward step `abs_step = 1e-6` when $\theta_j = 0$ (e.g., $h_{\text{top}} = 0$).
+  - Validates shape and finiteness on nominal and perturbed forward evaluations via `_eval_forward`.
+- **FIM Spectral Analysis & Correlations (`compute_fisher_information`, `FisherIdentifiabilityResult`):**
+  - Builds symmetric raw $F$ and normalized $\tilde{F}$ matrices; computes both `(raw_eigenvalues, raw_eigenvectors)` and `(eigenvalues, eigenvectors)` via `np.linalg.eigh`.
+  - Noise-scale-invariant rank tolerance `max(rank_tol * max_eig, 1e-30)`.
+  - Inverts $\tilde{F}$ via its positive eigendecomposition $(\mathbf{V}\,\operatorname{diag}(1/\lambda_m)\,\mathbf{V}^T)$ to obtain `crlb_covariance`, `crlb_std`, `crlb_relative_pct`, `correlation_matrix` (clamped to $[-1, 1]$ with unit diagonal), `pairwise_correlations`, and `correlation_between(param_a, param_b)`.
+- **Nonlinear Least-Squares Estimator (`estimate_parameters_nls`):**
+  - Minimizes weighted residuals in log-parameter space $u_j = \ln\theta_j$ via `scipy.optimize.least_squares(..., method="trf")`, enforcing strictly positive initial guesses and finite predictions, and exports `ParameterEstimateResult` via `to_parameter_estimate_result(metadata)`.
+- **Person 1 Solver & Inference Adapters:**
+  - `make_fem_solver_forward(solver, mesh, base_conditions, run_config=None)`: matches `FEMHeatSolver.solve(mesh, material, conditions, run_config=...)` and `FEMSolution.evaluate_at_points(x_m, y_m, time_index=...)`, sets `h_scale = 1.0` with updated Robin $h_{\text{top}}, h_{\text{cool}}$, validates observation timestamps against `sol.t_s`, and linearly interpolates between bracketing time indices (short-circuiting exact endpoints).
+  - `make_scientific_engine_forward(engine, base_conditions)` and `analyze_observation_batch(forward_fn, batch)`.
+
+---
+
+## 7. Measured Verification & Test Results
+
+### 7.1 Unit Test Suite (`discovery/tests/test_identifiability.py`)
+
+Command: `python -m pytest aerotwin/discovery/tests/test_identifiability.py -c aerotwin/pyproject.toml -v`
+
+- **Result:** **14 passed** (`0 failed`, `0 skipped`).
+- **Verified Behaviors:**
+  1. Closed-form linear regression FIM and CRLB covariance match $(S^T \Sigma^{-1} S)^{-1}$.
+  2. Exact steady-state Robin thermal-resistance sensitivities $\partial T/\partial k$ and $\partial T/\partial h_{\text{top}}$ match central FD to `<1e-7` relative tolerance, and $\partial T/\partial\alpha = (\rho c_p)\,\partial T/\partial k$ holds to `<1e-6` relative tolerance.
+  3. `analytical_robin_slab_temperature` satisfies IC ($t=0$), interior PDE ($\partial_t T = \alpha \partial_{yy} T$), and both Robin BCs ($y = y_{\min}, y_{\max}$).
+  4. Raw & normalized FIM spectral reconstruction $F = V \Lambda V^T$, `correlation_matrix` bounds, `1x1` FIM, and $t = 0$ zero-sensitivity rank-0 handling.
+  5. Uniform noise scaling invariance across $\sigma \in \{1.0, 10^8\}\text{ K}$ and heteroscedastic weighting.
+  6. Structural rank deficiency for $(k, \rho c_p)$ when $Q = 0$ (`rank = 1`) and $(k, \rho c_p, h_{\text{top}})$ when $h_{\text{cool}} = 0$ (`rank = 2`).
+  7. Shifted domain origins `[x_min_m, x_max_m]`, NaN rejection on perturbed forward evaluations, non-positive NLS initial guess rejection, `ObservationBatch`/`ScientificEngine` wrappers, and mocked `FEMHeatSolver` / `FEMSolution` time-interpolation & bounds validation.
+
+### 7.2 Measured FIM Diagnostics on Analytical Robin-Slab Benchmark
+
+- **30-point transient grid** ($y \in \{1, 3, 6, 8.5, 10\}\text{ mm}$, $t \in \{0.5, 1.5, 4, 8, 14, 20\}\text{ s}$, $\sigma = 1.0\text{ K}$, $k = 20\text{ W/(m}\cdot\text{K)}$, $h_{\text{top}} = 1000\text{ W/(m}^2\cdot\text{K)}$, $h_{\text{cool}} = 500\text{ W/(m}^2\cdot\text{K)}$):
+  - Mean sensitivities: $|\partial T/\partial k| \approx 2.064\text{ K/(W/(m}\cdot\text{K))}$ ($|k\,\partial_k T| \approx 41.28\text{ K}$); $|\partial T/\partial h_{\text{top}}| \approx 0.130\text{ K/(W/(m}^2\cdot\text{K))}$ ($|h_{\text{top}}\,\partial_{h_{\text{top}}} T| \approx 130.09\text{ K}$).
+  - Normalized FIM eigenvalues: `[74000.17, 788530.97]`, condition number $\kappa(\tilde{F}) = 10.66$, `effective_rank = 2`.
+  - Raw FIM eigenvalues: `[0.7321, 199.2602]`.
+  - CRLB 1-$\sigma$ standard errors: $\sigma_{k,\text{CRLB}} = 0.0733\text{ W/(m}\cdot\text{K)}$ (`0.366%`), $\sigma_{h_{\text{top}},\text{CRLB}} = 1.169\text{ W/(m}^2\cdot\text{K)}$ (`0.117%`).
+  - Parameter correlation: $r_{k,h_{\text{top}}} = +0.2541$.
+  - Noisy NLS recovery (seed `42`, initial guess $k = 12, h_{\text{top}} = 1500$): converges within 5% of truth and within 4-$\sigma$ CRLB.
+- **Transient vs. Late Near-Steady Comparison ($h_{\text{cool}} = 0$):**
+  - Late window ($t \in [160, 200]\text{ s}$): $\kappa(\tilde{F}) = 1396.20$, $r_{k,h_{\text{top}}} = -0.9872$ (strong $h/k$ ridge).
+  - Transient window ($t \in [0.5, 20]\text{ s}$): $\kappa(\tilde{F}) = 11.06$, $r_{k,h_{\text{top}}} = +0.0003$ (decoupled).
+
+---
+
+## 8. Deliverables & Guardrails
+
+- **Plan, Methodology & Results:** `docs/person2_identifiability_plan.md` (this document) and `docs/person2_metrics.md`.
+- **Implementation & Tests:** `discovery/identifiability.py` and `discovery/tests/test_identifiability.py` (NumPy/SciPy core + adapters to `backend.inference.contracts` and `backend.numerical.FEMHeatSolver`).
+- **Next Integration Step:** Once Person 1's `backend/numerical/` is merged into `main` (and `scikit-fem`/`torch` are installed in the runtime environment), run live FEM-backed FIM ablations using `make_fem_solver_forward` without modifying teammates' modules.
