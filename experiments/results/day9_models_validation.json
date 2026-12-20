@@ -1,0 +1,99 @@
+{
+  "device": "cpu",
+  "cuda_available": false,
+  "torch_version": "2.15.0+cpu",
+  "git_hash": "7b0fe7a",
+  "seed": 42,
+  "geometry_note": "2D uses synthetic_holed blade fixture (reference_blade_fixture_nominal_v1.npz); Person 3 blade_v1.npz not yet merged.",
+  "experiment_1d_pinn": {
+    "metrics": {
+      "mae_K": 9.0769431387434,
+      "rmse_K": 11.410865008544452,
+      "max_abs_error_K": 56.93490579036677,
+      "relative_l2_error": 0.021991397996936436,
+      "scaled_relative_l2_error": 0.04793099529370708
+    },
+    "train_time_s": 10.681069500002195,
+    "inference_time_s": 0.001432099990779534,
+    "final_total_loss": 0.0031846496276557446,
+    "final_phys_loss": 0.0010487514082342386,
+    "final_bc_loss": 0.002135898219421506,
+    "checkpoint": "experiments\\checkpoints\\day9\\pinn_1d.pt"
+  },
+  "experiment_2d_models": {
+    "n_train_sensor_points": 880,
+    "n_val_sensor_points": 208,
+    "baseline_params": 47329,
+    "pinn_2d_params": 47329,
+    "baseline_train_time_s": 7.582630399992922,
+    "pinn_2d_train_time_s": 30.48192079999717,
+    "baseline_checkpoint": "experiments\\checkpoints\\day9\\baseline_2d.pt",
+    "pinn_2d_checkpoint": "experiments\\checkpoints\\day9\\pinn_2d.pt",
+    "splits": {
+      "val_interp": {
+        "baseline_nn": {
+          "mae_K": 6.48082810704841,
+          "rmse_K": 9.221023484990674,
+          "max_abs_error_K": 71.13400592280686,
+          "relative_l2_error": 0.024560044936533125,
+          "scaled_relative_l2_error": 0.09320988761699678
+        },
+        "pinn_2d": {
+          "mae_K": 5.93020150818258,
+          "rmse_K": 8.575369731691515,
+          "max_abs_error_K": 39.86937433569199,
+          "relative_l2_error": 0.02284035674570702,
+          "scaled_relative_l2_error": 0.08668335464780244
+        }
+      },
+      "test_interp": {
+        "baseline_nn": {
+          "mae_K": 6.025752028317333,
+          "rmse_K": 8.658750566743223,
+          "max_abs_error_K": 61.15442992302599,
+          "relative_l2_error": 0.02383624944626915,
+          "scaled_relative_l2_error": 0.10548981705649992
+        },
+        "pinn_2d": {
+          "mae_K": 6.305508541194484,
+          "rmse_K": 8.863636742373906,
+          "max_abs_error_K": 37.60787167216762,
+          "relative_l2_error": 0.024400270542936673,
+          "scaled_relative_l2_error": 0.10798595146042882
+        }
+      },
+      "test_extrap": {
+        "baseline_nn": {
+          "mae_K": 42.324740960101956,
+          "rmse_K": 52.27092341617599,
+          "max_abs_error_K": 274.77795498910325,
+          "relative_l2_error": 0.09020504454786568,
+          "scaled_relative_l2_error": 0.18282643862141001
+        },
+        "pinn_2d": {
+          "mae_K": 12.293059200707786,
+          "rmse_K": 16.625229284916255,
+          "max_abs_error_K": 145.896790438322,
+          "relative_l2_error": 0.028690511861136442,
+          "scaled_relative_l2_error": 0.05814956505025092
+        }
+      },
+      "spatial_holdout": {
+        "baseline_nn": {
+          "mae_K": 3.1253110733835583,
+          "rmse_K": 4.200318265656129,
+          "max_abs_error_K": 15.64478035770452,
+          "relative_l2_error": 0.012440419575208236,
+          "scaled_relative_l2_error": 0.08525748039529057
+        },
+        "pinn_2d": {
+          "mae_K": 3.122954652175851,
+          "rmse_K": 4.048374210310086,
+          "max_abs_error_K": 12.359726031534706,
+          "relative_l2_error": 0.011990394676876353,
+          "scaled_relative_l2_error": 0.0821733409323914
+        }
+      }
+    }
+  }
+}

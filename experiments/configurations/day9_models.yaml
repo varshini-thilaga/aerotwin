@@ -1,0 +1,51 @@
+# Day 9 Model & Training Configuration (Baseline MLP, 1D PINN, 2D Blade-Fixture PINN)
+seed: 42
+device: "auto"
+
+pinn_1d:
+  hidden_layers: 4
+  hidden_width: 64
+  activation: "tanh"
+  hard_ic: true
+  n_collocation: 1024
+  n_boundary: 128
+  adam_epochs: 800
+  learning_rate: 0.001
+  lbfgs_steps: 100
+  loss_weights:
+    lambda_data: 0.0
+    lambda_phys: 1.0
+    lambda_bc: 1.0
+    lambda_ic: 0.0
+
+baseline_2d:
+  in_dim: 6
+  hidden_layers: 6
+  hidden_width: 96
+  activation: "silu"
+  learning_rate: 0.001
+  epochs: 400
+  batch_size: 256
+  use_condition_inputs: true
+
+pinn_2d:
+  hidden_layers: 6
+  hidden_width: 96
+  activation: "silu"
+  use_condition_inputs: true
+  hard_ic: true
+  use_fourier_features: false
+  n_collocation: 1024
+  n_boundary: 256
+  epochs: 400
+  learning_rate: 0.001
+  loss_weights:
+    lambda_data: 10.0
+    lambda_phys: 1.0
+    lambda_bc: 1.0
+    lambda_ic: 0.0
+
+reference_paths:
+  nominal_reference: "reference/reference_blade_fixture_nominal_v1.npz"
+  nominal_sensors: "reference/sensors_nominal_n16_std2_v1.npz"
+  nominal_splits: "reference/splits_nominal_v1.json"

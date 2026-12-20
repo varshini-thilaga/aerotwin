@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Last Updated:** 2026-12-18
+- **Last Updated:** 2026-12-20
 
 ---
 
@@ -53,6 +53,19 @@
 
 ---
 
-## Next Step (Day 8 / M4–M5)
+## Next Step (Day 10 / M6)
 
-- **Baseline Neural Network (M4) & Standard PINN Foundation (M5):** Implement `(x, y, t) -> T` MLP baselines (sensors-only and sensors+IC/BC) with evaluation metrics (`MAE`, `RMSE`, scaled relative $L_2$, max error, train/inference time) and checkpoint round-trip, followed by the standard `4x64` tanh PyTorch PINN (`L = lambda_d L_data + lambda_p L_phys + lambda_b L_bc + lambda_i L_ic`).
+- **2D PINN Refinement & Adaptive Collocation / Loss Balancing:** Extend 2D PINN training (longer Adam + L-BFGS schedule, multi-condition training across Reference Dataset v1), and begin adaptive residual-based collocation sampling and gradient-norm loss balancing.
+
+---
+
+## Day 9: Conventional Baseline NN, 1D PINN & 2D Blade-Fixture PINN Prototype (`COMPLETE`)
+- **Files created:**
+  - [`backend/models/baseline_nn.py`](backend/models/baseline_nn.py), [`backend/models/pinn.py`](backend/models/pinn.py), [`backend/models/losses.py`](backend/models/losses.py), [`backend/models/trainer.py`](backend/models/trainer.py), [`backend/models/__init__.py`](backend/models/__init__.py), and [`models/`](models/__init__.py) re-exports.
+  - [`experiments/configurations/day9_models.yaml`](experiments/configurations/day9_models.yaml), [`experiments/run_day9_baseline_and_pinn.py`](experiments/run_day9_baseline_and_pinn.py), [`experiments/results/day9_models_validation.json`](experiments/results/day9_models_validation.json), and 4 plots in `experiments/figures/day9_models/`.
+  - [`backend/tests/test_day9_models.py`](backend/tests/test_day9_models.py) and [`docs/models_and_pinn.md`](docs/models_and_pinn.md).
+- **Measured Day 9 Results (`cpu`, `seed=42`):**
+  - **1D PINN (`4x64 tanh`, hard IC, 800 Adam + 100 L-BFGS, pure physics):** `MAE = 9.08 K`, `RMSE = 11.41 K`, `Max = 56.93 K`, `Scaled Rel L2 = 0.0479` (`10.68 s`).
+  - **2D Comparison (`6x96 SiLU`, `47,329` params, trained on 880 sparse noisy sensors at `t <= 15 s`):**
+    - `test_interp` (`t <= 15 s`): Baseline `RMSE = 8.66 K` (`Scaled Rel L2 = 0.1055`) vs 2D PINN `RMSE = 8.86 K` (`Scaled Rel L2 = 0.1080`).
+    - `test_extrap` (`t > 15 s`): Baseline `RMSE = 52.27 K` (`Scaled Rel L2 = 0.1828`) vs 2D PINN `RMSE = 16.63 K` (`Scaled Rel L2 = 0.0581`, >3x lower extrapolation RMSE).
