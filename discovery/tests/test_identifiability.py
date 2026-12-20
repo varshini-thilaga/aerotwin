@@ -694,3 +694,53 @@ def test_alpha_fd_chain_rule_and_single_and_zero_fim_edge_cases() -> None:
     assert res_zero.crlb_covariance is None
     assert res_zero.correlation_matrix is None
     assert res_zero.is_identifiable is False
+
+
+def test_kh_fd_sensitivities_match_exact_steady_robin_derivatives() -> None:
+    """Verify FD sensitivities dT/dk and dT/dh_top match exact steady-state calculus."""
+    spec = ThermalProblemSpec(
+        t_max_s=2000.0,
+        k_W_per_mK=20.0,
+        h_top_W_per_m2K=1000.0,
+        h_cool_W_per_m2K=500.0,
+    )
+    y = np.array([0.0, 0.0025, 0.005, 0.0075, 0.01], dtype=np.float64)
+    x = np.full_like(y, 0.01)
+    t = np.full_like(y, 2000.0)
+
+    sens = compute_sensitivity_matrix(
+        analytical_robin_slab_temperature,
+        x,
+        y,
+        t,
+        spec,
+        param_names=("k_W_per_mK", "h_top_W_per_m2K"),
+    )
+
+    # Exact steady thermal-resistance solution T_ss(y) = T_cool + (T_gas - T_cool) * N / R_tot
+    dT = spec.T_gas_K - spec.T_cool_K
+    N = (1.0 / spec.h_cool_W_per_m2K) + (y / spec.k_W_per_mK)
+    R_tot = (1.0 / spec.h_cool_W_per_m2K) + (spec.Ly_m / spec.k_W_per_mK) + (
+        1.0 / spec.h_top_W_per_m2K
+    )
+    T_ss_exact = spec.T_cool_K + dT * (N / R_tot)
+    np.testing.assert_allclose(sens.nominal_temperature_K, T_ss_exact, rtol=1e-10, atol=1e-10)
+
+    dN_dk = -y / (spec.k_W_per_mK**2)
+    dR_dk = -spec.Ly_m / (spec.k_W_per_mK**2)
+    exact_dT_dk = dT * (dN_dk * R_tot - N * dR_dk) / (R_tot**2)
+
+    dR_dh_top = -1.0 / (spec.h_top_W_per_m2K**2)
+    exact_dT_dh_top = dT * (-N * dR_dh_top) / (R_tot**2)
+
+    np.testing.assert_allclose(sens.jacobian[:, 0], exact_dT_dk, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(sens.jacobian[:, 1], exact_dT_dh_top, rtol=1e-7, atol=1e-8)
+
+    # Also verify estimate_parameters_nls rejects non-positive initial guess cleanly
+    obs = ObservationData(x_m=x, y_m=y, t_s=t, temperature_K=T_ss_exact, noise_std_K=1.0)
+    with pytest.raises(ValueError, match="strictly positive"):
+        estimate_parameters_nls(
+            analytical_robin_slab_temperature,
+            obs,
+            ThermalProblemSpec(t_max_s=2000.0, h_top_W_per_m2K=0.0),
+        )
