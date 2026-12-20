@@ -78,26 +78,14 @@ class MaterialPropertiesRequest(BaseModel):
         return _check_finite_float(value, "Material property values")
 
 
-class FieldPredictionRequest(BaseModel):
-    """Request payload for structured 2D transient field prediction in SI units."""
+class _StructuredGridAxesMixin(BaseModel):
+    """Shared strictly increasing SI grid axis fields and validation."""
 
     model_config = ConfigDict(extra="forbid")
 
     x_m: list[float] = Field(..., min_length=2, description="Strictly increasing x-axis in m")
     y_m: list[float] = Field(..., min_length=2, description="Strictly increasing y-axis in m")
     t_s: list[float] = Field(..., min_length=2, description="Strictly increasing time axis in s")
-    return_gradients: bool = Field(
-        default=True,
-        description="Include dT_dx_K_per_m, dT_dy_K_per_m, and dT_dt_K_per_s in response",
-    )
-    return_spread: bool = Field(
-        default=False,
-        description="Include ensemble_spread_K in response",
-    )
-    material: MaterialPropertiesRequest | None = Field(
-        default=None,
-        description="Optional SI material property overrides; uses default config when omitted",
-    )
 
     @field_validator("x_m", "y_m", "t_s", mode="before")
     @classmethod
@@ -122,6 +110,23 @@ class FieldPredictionRequest(BaseModel):
     def validate_t_s(cls, values: list[float]) -> list[float]:
         """Validate t_s grid axis ordering and finiteness."""
         return _validate_grid_axis_values(values, "t_s")
+
+
+class FieldPredictionRequest(_StructuredGridAxesMixin):
+    """Request payload for structured 2D transient field prediction in SI units."""
+
+    return_gradients: bool = Field(
+        default=True,
+        description="Include dT_dx_K_per_m, dT_dy_K_per_m, and dT_dt_K_per_s in response",
+    )
+    return_spread: bool = Field(
+        default=False,
+        description="Include ensemble_spread_K in response",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional SI material property overrides; uses default config when omitted",
+    )
 
 
 class FieldAxesResponse(BaseModel):
@@ -431,3 +436,103 @@ class SensorBatchListResponse(BaseModel):
 
     schema_version: str
     batches: list[SensorBatchListItemResponse]
+
+
+class ThermalThresholdsRequest(BaseModel):
+    """Configurable illustrative thresholds for diagnostic thermal analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_temperature_K: float = Field(default=1100.0, gt=0.0, description="Max temperature in K")
+    max_gradient_K_per_m: float = Field(
+        default=50_000.0, gt=0.0, description="Max thermal gradient magnitude in K/m"
+    )
+    max_deviation_K: float = Field(default=100.0, gt=0.0, description="Max deviation in K")
+    max_uncertainty_K: float = Field(default=25.0, gt=0.0, description="Max uncertainty in K")
+    is_illustrative: bool = Field(
+        default=True,
+        description="Must remain True for illustrative Phase 1 diagnostics",
+    )
+
+    @field_validator(
+        "max_temperature_K",
+        "max_gradient_K_per_m",
+        "max_deviation_K",
+        "max_uncertainty_K",
+        mode="before",
+    )
+    @classmethod
+    def reject_bool(cls, value: Any) -> Any:
+        """Reject boolean threshold values before float coercion."""
+        return _reject_bool_scalar(value, "Thermal threshold values")
+
+    @field_validator(
+        "max_temperature_K",
+        "max_gradient_K_per_m",
+        "max_deviation_K",
+        "max_uncertainty_K",
+    )
+    @classmethod
+    def check_finite(cls, value: float) -> float:
+        """Reject NaN or Inf threshold values."""
+        return _check_finite_float(value, "Thermal threshold values")
+
+
+class ThermalAnalysisRequest(_StructuredGridAxesMixin):
+    """Request payload for thermal gradient, hotspot, and diagnostic flag analysis."""
+
+    return_spread: bool = Field(
+        default=True,
+        description="Include model spread for high_uncertainty diagnostic evaluation",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional SI material property overrides; uses default config when omitted",
+    )
+    thresholds: ThermalThresholdsRequest | None = Field(
+        default=None,
+        description="Optional illustrative diagnostic thresholds",
+    )
+
+
+class ThermalThresholdsResponse(BaseModel):
+    """Serialized illustrative thresholds applied during thermal analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_temperature_K: float
+    max_gradient_K_per_m: float
+    max_deviation_K: float
+    max_uncertainty_K: float
+    is_illustrative: bool
+
+
+class ThermalFlagsResponse(BaseModel):
+    """Four separate illustrative diagnostic flags from analyze_thermal()."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    high_temperature: bool
+    high_gradient: bool
+    reference_deviation: bool
+    high_uncertainty: bool
+
+
+class ThermalAnalysisResponse(BaseModel):
+    """Thermal gradient, hotspot, and diagnostic summary response in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    t_s: list[float]
+    max_temperature_K: float
+    min_temperature_K: float
+    max_gradient_K_per_m: float
+    hotspot_coordinates_m: list[float]
+    max_gradient_coordinates_m: list[float]
+    spatial_variation_K: list[float]
+    severity: Literal["nominal", "elevated", "high", "critical"]
+    flags: ThermalFlagsResponse
+    thresholds_used: ThermalThresholdsResponse
+    units: dict[str, str]
+    metadata: ModelMetadataResponse

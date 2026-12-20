@@ -23,6 +23,8 @@ from backend.app.schemas import (
     SensorCsvIngestionRequest,
     SensorIngestionResponse,
     SensorJsonIngestionRequest,
+    ThermalAnalysisRequest,
+    ThermalAnalysisResponse,
 )
 from backend.app.sensor_ingestion import (
     parse_sensor_csv,
@@ -44,6 +46,7 @@ from backend.inference import (
     FieldGridSpec,
     ObservationBatch,
     SchemaVersionError,
+    ThermalThresholds,
     ValidationError,
     export_temperature_field_dict,
 )
@@ -235,6 +238,69 @@ def create_app() -> FastAPI:
             return_spread=payload.return_spread,
         )
         return export_temperature_field_dict(field)
+
+    @application.post(
+        "/api/v1/analyze/thermal",
+        response_model=ThermalAnalysisResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["analysis"],
+    )
+    def analyze_thermal_field(
+        payload: ThermalAnalysisRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Compute hotspot coordinates, gradient maxima, and diagnostic flags on a grid."""
+        grid = FieldGridSpec(
+            x_m=np.asarray(payload.x_m, dtype=np.float64),
+            y_m=np.asarray(payload.y_m, dtype=np.float64),
+            t_s=np.asarray(payload.t_s, dtype=np.float64),
+            domain=runtime.conditions.domain,
+        )
+        material = _resolve_material(payload.material, runtime.material)
+        thresholds = (
+            ThermalThresholds(
+                max_temperature_K=payload.thresholds.max_temperature_K,
+                max_gradient_K_per_m=payload.thresholds.max_gradient_K_per_m,
+                max_deviation_K=payload.thresholds.max_deviation_K,
+                max_uncertainty_K=payload.thresholds.max_uncertainty_K,
+                is_illustrative=payload.thresholds.is_illustrative,
+            )
+            if payload.thresholds is not None
+            else None
+        )
+        field = runtime.engine.predict_field(
+            grid,
+            runtime.conditions,
+            material,
+            return_gradients=True,
+            return_spread=payload.return_spread,
+        )
+        analysis = runtime.engine.analyze_thermal(field, thresholds=thresholds)
+        return {
+            "schema_version": analysis.schema_version,
+            "t_s": field.t_s.tolist(),
+            "max_temperature_K": analysis.max_temperature_K,
+            "min_temperature_K": analysis.min_temperature_K,
+            "max_gradient_K_per_m": analysis.max_gradient_K_per_m,
+            "hotspot_coordinates_m": list(analysis.hotspot_coordinates_m),
+            "max_gradient_coordinates_m": list(analysis.max_gradient_coordinates_m),
+            "spatial_variation_K": analysis.spatial_variation_K.tolist(),
+            "severity": analysis.severity,
+            "flags": dict(analysis.flags),
+            "thresholds_used": {
+                "max_temperature_K": analysis.thresholds_used.max_temperature_K,
+                "max_gradient_K_per_m": analysis.thresholds_used.max_gradient_K_per_m,
+                "max_deviation_K": analysis.thresholds_used.max_deviation_K,
+                "max_uncertainty_K": analysis.thresholds_used.max_uncertainty_K,
+                "is_illustrative": analysis.thresholds_used.is_illustrative,
+            },
+            "units": dict(analysis.units),
+            "metadata": analysis.metadata.to_dict(),
+        }
 
     @application.post(
         "/api/v1/sensors/ingest/csv",
