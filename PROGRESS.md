@@ -47,3 +47,4 @@
 - Added nearest-node picking with unit tests (11 frontend tests passing)
 - Next: SensorMarkers and LayerPanel
 - Added sensor markers, sensor readout chips and a layer panel (placeholder sensor positions, 14 frontend tests passing)
+- Added reliability badge and uncertainty hotspot markers (placeholder thresholds, 21 frontend tests passing)
