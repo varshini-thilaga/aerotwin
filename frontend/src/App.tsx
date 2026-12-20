@@ -3,8 +3,10 @@ import BladeViewer from "./components/BladeViewer";
 import { cssGradient, rangeOf } from "./components/Colormap";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
+import ReliabilityBadge from "./components/ReliabilityBadge";
 import SensorReadout from "./components/SensorReadout";
 import TimeSlider from "./components/TimeSlider";
+import { findHotspots, reliabilityLevel } from "./reliability";
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer } from "./types";
 
@@ -18,7 +20,7 @@ export default function App() {
   const [extruded, setExtruded] = useState(false);
   const [fixedRange, setFixedRange] = useState(true);
   const [probe, setProbe] = useState<number | null>(null);
-  const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false });
+  const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false, hotspots: true });
 
   useEffect(() => {
     fetch(FIXTURE_URL)
@@ -29,6 +31,12 @@ export default function App() {
 
   const sensors = useMemo(() => (data ? snapSensors(data.nodes, PLACEHOLDER_SENSORS) : []), [data]);
   const markers = useMemo(() => (overlays.sensors ? sensors : []), [overlays.sensors, sensors]);
+
+  const stdFrame = data ? data.std[frame] : undefined;
+  const level = useMemo(() => (stdFrame ? reliabilityLevel(stdFrame) : "high"), [stdFrame]);
+  const maxStd = useMemo(() => (stdFrame ? Math.max(...stdFrame) : 0), [stdFrame]);
+  const hotspots = useMemo(() => (data && stdFrame ? findHotspots(data.nodes, stdFrame) : []), [data, stdFrame]);
+  const flags = useMemo(() => (overlays.hotspots ? hotspots : []), [overlays.hotspots, hotspots]);
 
   const frames = data ? data[layer] : null;
   const range = useMemo<[number, number]>(() => {
@@ -45,6 +53,7 @@ export default function App() {
         <h1>AeroTwin</h1>
         <p className="note">2D section field, extruded for visualization</p>
         {data.synthetic && <p className="warn">Synthetic fixture data, not a model result</p>}
+        <ReliabilityBadge level={level} maxStd={maxStd} />
       </header>
 
       <BladeViewer
@@ -56,6 +65,7 @@ export default function App() {
         selected={probe}
         sensors={markers}
         showBoundaries={overlays.boundaries}
+        flags={flags}
       />
 
       <LayerPanel
@@ -77,6 +87,24 @@ export default function App() {
           selected={probe}
           onSelect={setProbe}
         />
+      )}
+
+      {overlays.hotspots && hotspots.length > 0 && (
+        <section className="sensors" aria-label="Uncertainty hotspots">
+          {hotspots.map((h, i) => (
+            <button
+              key={h.node}
+              type="button"
+              className={probe === h.node ? "chip active" : "chip"}
+              onClick={() => setProbe(h.node)}
+              title={`Node ${h.node}`}
+            >
+              <span className="chip-id">H{i + 1}</span>
+              <span className="chip-label">Highest uncertainty</span>
+              <span className="chip-val">± {h.std.toFixed(0)} K</span>
+            </button>
+          ))}
+        </section>
       )}
 
       {probe != null && data.nodes[probe] ? (

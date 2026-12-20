@@ -3,6 +3,7 @@ import type { Layer } from "../types";
 export interface Overlays {
   sensors: boolean;
   boundaries: boolean;
+  hotspots: boolean;
 }
 
 interface Props {
@@ -33,6 +34,14 @@ export default function LayerPanel(p: Props) {
           onChange={(e) => p.onOverlays({ ...p.overlays, sensors: e.target.checked })}
         />
         Sensors
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={p.overlays.hotspots}
+          onChange={(e) => p.onOverlays({ ...p.overlays, hotspots: e.target.checked })}
+        />
+        Uncertainty hotspots
       </label>
       <label className="check">
         <input

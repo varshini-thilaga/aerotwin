@@ -14,6 +14,7 @@ interface Props {
   selected?: number | null;          // node to mark with a ring
   sensors?: { x: number; y: number }[];  // sensor positions in metres, drawn as markers
   showBoundaries?: boolean;          // draw boundary edges as lines
+  flags?: { x: number; y: number }[];    // hotspot positions in metres, drawn as orange rings
 }
 
 const MM = 1000;                    // metres -> scene units (mm)
@@ -39,6 +40,7 @@ interface Scene3D {
   mesh?: THREE.Mesh;
   marker?: THREE.Mesh;
   sensorGroup?: THREE.Group;
+  flagGroup?: THREE.Group;
   boundaryLines?: THREE.LineSegments;
   frontIndexCount: number;
   nn: number;
@@ -79,7 +81,7 @@ function paint(geometry: THREE.BufferGeometry, values: number[], range: [number,
   attr.needsUpdate = true;
 }
 
-export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null, sensors = NO_SENSORS, showBoundaries = false }: Props) {
+export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null, sensors = NO_SENSORS, showBoundaries = false, flags = NO_SENSORS }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene3D | null>(null);
   const totalIdx = useRef(0);
@@ -234,6 +236,34 @@ export default function BladeViewer({ mesh, values, range, extruded, onPick, sel
     st.scene.add(group);
     st.sensorGroup = group;
   }, [sensors]);
+
+  // hotspot flags
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.flagGroup) {
+      st.scene.remove(st.flagGroup);
+      disposeObject(st.flagGroup);
+      st.flagGroup = undefined;
+    }
+    if (flags.length === 0) return;
+    const group = new THREE.Group();
+    for (const { x, y } of flags) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.6, 2.3, 28),
+        new THREE.MeshBasicMaterial({ color: 0xf08a24, side: THREE.DoubleSide }),
+      );
+      const edge = new THREE.Mesh(
+        new THREE.RingGeometry(2.3, 2.7, 28),
+        new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
+      );
+      ring.position.set(x * MM, y * MM, 0.4);
+      edge.position.set(x * MM, y * MM, 0.39);
+      group.add(ring, edge);
+    }
+    st.scene.add(group);
+    st.flagGroup = group;
+  }, [flags]);
 
   // boundary edge lines
   useEffect(() => {
