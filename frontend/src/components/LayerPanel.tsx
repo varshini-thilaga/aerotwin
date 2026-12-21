@@ -1,4 +1,4 @@
-import type { Layer } from "../types";
+import type { Layer, ViewMode } from "../types";
 
 export interface Overlays {
   sensors: boolean;
@@ -15,11 +15,21 @@ interface Props {
   onExtruded: (v: boolean) => void;
   fixedRange: boolean;
   onFixedRange: (v: boolean) => void;
+  view: ViewMode;
+  onView: (v: ViewMode) => void;
+  canCompare: boolean;
 }
 
 export default function LayerPanel(p: Props) {
   return (
     <section className="controls" aria-label="Layers and display options">
+      <label>
+        View
+        <select value={p.view} onChange={(e) => p.onView(e.target.value as ViewMode)}>
+          <option value="single">Single field</option>
+          <option value="compare" disabled={!p.canCompare}>Compare with reference</option>
+        </select>
+      </label>
       <label>
         Field layer
         <select value={p.layer} onChange={(e) => p.onLayer(e.target.value as Layer)}>

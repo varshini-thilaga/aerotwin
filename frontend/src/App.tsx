@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
 import { cssGradient, rangeOf } from "./components/Colormap";
+import CompareView from "./components/CompareView";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
@@ -8,7 +9,7 @@ import SensorReadout from "./components/SensorReadout";
 import TimeSlider from "./components/TimeSlider";
 import { findHotspots, reliabilityLevel } from "./reliability";
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
-import type { BladeData, Layer } from "./types";
+import type { BladeData, Layer, ViewMode } from "./types";
 
 const FIXTURE_URL = "/fixtures/blade_v1_fixture.json";
 
@@ -20,6 +21,7 @@ export default function App() {
   const [extruded, setExtruded] = useState(false);
   const [fixedRange, setFixedRange] = useState(true);
   const [probe, setProbe] = useState<number | null>(null);
+  const [view, setView] = useState<ViewMode>("single");
   const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false, hotspots: true });
 
   useEffect(() => {
@@ -44,6 +46,9 @@ export default function App() {
     return fixedRange ? rangeOf(frames) : rangeOf([frames[frame]!]);
   }, [frames, frame, fixedRange]);
 
+  const reference = data?.reference;
+  const compare = view === "compare" && reference != null;
+
   if (error) return <p className="state">{error}</p>;
   if (!data || !frames) return <p className="state">Loading blade section…</p>;
 
@@ -56,6 +61,9 @@ export default function App() {
         <ReliabilityBadge level={level} maxStd={maxStd} />
       </header>
 
+      {compare && data && reference ? (
+        <CompareView data={{ ...data, reference }} frame={frame} extruded={extruded} />
+      ) : (
       <BladeViewer
         mesh={data}
         values={frames[frame]!}
@@ -67,6 +75,7 @@ export default function App() {
         showBoundaries={overlays.boundaries}
         flags={flags}
       />
+      )}
 
       <LayerPanel
         layer={layer}
@@ -77,9 +86,12 @@ export default function App() {
         onExtruded={setExtruded}
         fixedRange={fixedRange}
         onFixedRange={setFixedRange}
+        view={view}
+        onView={setView}
+        canCompare={reference != null}
       />
 
-      {overlays.sensors && (
+      {!compare && overlays.sensors && (
         <SensorReadout
           sensors={sensors}
           values={frames[frame]!}
@@ -89,7 +101,7 @@ export default function App() {
         />
       )}
 
-      {overlays.hotspots && hotspots.length > 0 && (
+      {!compare && overlays.hotspots && hotspots.length > 0 && (
         <section className="sensors" aria-label="Uncertainty hotspots">
           {hotspots.map((h, i) => (
             <button
@@ -107,7 +119,7 @@ export default function App() {
         </section>
       )}
 
-      {probe != null && data.nodes[probe] ? (
+      {compare ? null : probe != null && data.nodes[probe] ? (
         <PointProbe
           times={data.times}
           temperature={data.temperature.map((f) => f[probe]!)}

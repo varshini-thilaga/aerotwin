@@ -9,7 +9,10 @@ export interface BladeData {
   times: number[];                  // [nt] seconds
   temperature: number[][];          // [nt][nn] Kelvin
   std: number[][];                  // [nt][nn] Kelvin
+  reference?: number[][];           // [nt][nn] Kelvin, optional reference (ground truth) field
   synthetic?: boolean;
 }
 
 export type Layer = "temperature" | "std";
+
+export type ViewMode = "single" | "compare";

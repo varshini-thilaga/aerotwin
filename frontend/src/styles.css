@@ -52,3 +52,9 @@ select, input[type="range"] { font: inherit; }
   .badge-medium { background: #43330f; color: #f2d58b; border-color: #7b5f1c; }
   .badge-low { background: #4a1d19; color: #f4b2aa; border-color: #8a3a32; }
 }
+.compare { display: grid; gap: 8px; }
+.cmp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.cmp { margin: 0; display: grid; gap: 4px; }
+.cmp figcaption { color: var(--muted); font-size: 13px; }
+.cmp .viewer { flex: none; height: 230px; min-height: 0; }
+.metrics { margin: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
