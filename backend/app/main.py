@@ -19,6 +19,7 @@ from backend.app.schemas import (
     MaterialPropertiesRequest,
     PointPredictionRequest,
     PointPredictionResponse,
+    SensorBatchDeleteResponse,
     SensorBatchListResponse,
     SensorCsvIngestionRequest,
     SensorIngestionResponse,
@@ -34,6 +35,7 @@ from backend.app.sensor_ingestion import (
 from backend.app.sensor_repository import (
     batch_record_to_detail_dict,
     batch_record_to_metadata_dict,
+    delete_sensor_batch_record,
     get_sensor_batch_record,
     list_sensor_batch_records,
     save_observation_batch,
@@ -87,6 +89,17 @@ def _resolve_material(
         k_W_per_mK=override.k_W_per_mK,
         rho_kg_per_m3=override.rho_kg_per_m3,
         cp_J_per_kgK=override.cp_J_per_kgK,
+    )
+
+
+def _batch_not_found_response(batch_id: int) -> JSONResponse:
+    """Return a standardized 404 ErrorResponse when a sensor batch ID does not exist."""
+    return JSONResponse(
+        status_code=404,
+        content=ErrorResponse(
+            detail=f"Sensor batch {batch_id} not found",
+            error_type="NotFoundError",
+        ).model_dump(),
     )
 
 
@@ -405,14 +418,31 @@ def create_app() -> FastAPI:
         """Retrieve a persisted sensor observation batch and its SI observations by ID."""
         record = get_sensor_batch_record(db, batch_id)
         if record is None:
-            return JSONResponse(
-                status_code=404,
-                content=ErrorResponse(
-                    detail=f"Sensor batch {batch_id} not found",
-                    error_type="NotFoundError",
-                ).model_dump(),
-            )
+            return _batch_not_found_response(batch_id)
         return batch_record_to_detail_dict(record, runtime.conditions)
+
+    @application.delete(
+        "/api/v1/sensors/batches/{batch_id}",
+        response_model=SensorBatchDeleteResponse,
+        responses={
+            404: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["sensors"],
+    )
+    def delete_sensor_batch(
+        batch_id: int,
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> dict[str, object] | JSONResponse:
+        """Delete a persisted sensor observation batch and its child rows by ID."""
+        if not delete_sensor_batch_record(db, batch_id):
+            return _batch_not_found_response(batch_id)
+        return {
+            "schema_version": INTERFACE_SCHEMA_VERSION,
+            "deleted": True,
+            "batch_id": batch_id,
+        }
 
     return application
 
