@@ -438,6 +438,16 @@ class SensorBatchListResponse(BaseModel):
     batches: list[SensorBatchListItemResponse]
 
 
+class SensorBatchDeleteResponse(BaseModel):
+    """Confirmation payload after deleting a persisted sensor observation batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    deleted: bool
+    batch_id: int
+
+
 class ThermalThresholdsRequest(BaseModel):
     """Configurable illustrative thresholds for diagnostic thermal analysis."""
 

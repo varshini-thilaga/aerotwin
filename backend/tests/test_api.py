@@ -18,6 +18,7 @@ from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
     PointPredictionResponse,
+    SensorBatchDeleteResponse,
     SensorBatchListResponse,
     SensorIngestionResponse,
     ThermalAnalysisResponse,
@@ -84,6 +85,8 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/api/v1/sensors/ingest/json" in spec["paths"]
     assert "/api/v1/sensors/batches" in spec["paths"]
     assert "/api/v1/sensors/batches/{batch_id}" in spec["paths"]
+    assert "get" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
+    assert "delete" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
 
 
 def test_predict_field_matches_dummy_engine() -> None:
@@ -449,6 +452,23 @@ def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
     assert missing_res.status_code == 404
     err = ErrorResponse.model_validate(missing_res.json())
     assert err.error_type == "NotFoundError"
+
+    delete_res = client.delete(f"/api/v1/sensors/batches/{csv_body.batch_id}")
+    assert delete_res.status_code == 200
+    deleted_body = SensorBatchDeleteResponse.model_validate(delete_res.json())
+    assert deleted_body.deleted is True
+    assert deleted_body.batch_id == csv_body.batch_id
+    assert deleted_body.schema_version == INTERFACE_SCHEMA_VERSION
+
+    assert client.get(f"/api/v1/sensors/batches/{csv_body.batch_id}").status_code == 404
+    after_list = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches").json()
+    )
+    assert after_list.batches == []
+
+    missing_del = client.delete(f"/api/v1/sensors/batches/{csv_body.batch_id}")
+    assert missing_del.status_code == 404
+    assert ErrorResponse.model_validate(missing_del.json()).error_type == "NotFoundError"
 
 
 def test_sensor_batches_pagination_limit_and_offset() -> None:

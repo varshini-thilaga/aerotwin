@@ -94,6 +94,16 @@ def list_sensor_batch_records(
     return list(session.scalars(stmt).all())
 
 
+def delete_sensor_batch_record(session: Session, batch_id: int) -> bool:
+    """Delete a persisted SensorBatchRecord and cascade-remove its observation rows."""
+    record = get_sensor_batch_record(session, batch_id)
+    if record is None:
+        return False
+    session.delete(record)
+    session.commit()
+    return True
+
+
 def to_observation_batch(
     record: SensorBatchRecord,
     conditions: ThermalConditions,

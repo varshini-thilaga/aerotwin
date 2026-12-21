@@ -16,6 +16,7 @@ from backend.app.sensor_ingestion import parse_sensor_csv, parse_sensor_json
 from backend.app.sensor_repository import (
     batch_record_to_detail_dict,
     batch_record_to_metadata_dict,
+    delete_sensor_batch_record,
     get_sensor_batch_record,
     list_sensor_batch_records,
     save_observation_batch,
@@ -143,9 +144,10 @@ def test_cascade_delete_and_validation_errors(
 
     saved = save_observation_batch(db_session, batch, source_format="json")
     assert get_sensor_batch_record(db_session, 99999) is None
+    assert delete_sensor_batch_record(db_session, 99999) is False
 
-    db_session.delete(saved)
-    db_session.commit()
+    assert delete_sensor_batch_record(db_session, saved.id) is True
+    assert get_sensor_batch_record(db_session, saved.id) is None
     remaining_rows = list(db_session.scalars(select(SensorObservationRow)).all())
     remaining_batches = list(db_session.scalars(select(SensorBatchRecord)).all())
     assert remaining_rows == []
