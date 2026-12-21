@@ -19,11 +19,28 @@ from discovery.identifiability import (
     make_fem_solver_forward,
     make_scientific_engine_forward,
 )
+from discovery.inverse import (
+    DEFAULT_ESTIMATOR_BOUNDS,
+    InverseEstimationConfig,
+    InverseRecoveryMetrics,
+    InverseThermalEstimator,
+    MultiStartEstimationResult,
+    estimate_k_and_h,
+    evaluate_inverse_recovery,
+    load_observations_from_sensor_archive,
+    observations_from_sensor_dataset,
+    problem_spec_from_dicts,
+)
 
 __all__ = [
+    "DEFAULT_ESTIMATOR_BOUNDS",
     "PARAM_UNITS",
     "FisherIdentifiabilityResult",
     "ForwardModelFn",
+    "InverseEstimationConfig",
+    "InverseRecoveryMetrics",
+    "InverseThermalEstimator",
+    "MultiStartEstimationResult",
     "ObservationData",
     "ParameterEstimationOutput",
     "SensitivityResult",
@@ -33,7 +50,12 @@ __all__ = [
     "analytical_robin_slab_temperature",
     "compute_fisher_information",
     "compute_sensitivity_matrix",
+    "estimate_k_and_h",
     "estimate_parameters_nls",
+    "evaluate_inverse_recovery",
+    "load_observations_from_sensor_archive",
     "make_fem_solver_forward",
     "make_scientific_engine_forward",
+    "observations_from_sensor_dataset",
+    "problem_spec_from_dicts",
 ]
