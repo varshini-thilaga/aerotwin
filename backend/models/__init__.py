@@ -9,6 +9,7 @@ from backend.models.baseline_nn import (
     resolve_device,
     set_global_seed,
 )
+from backend.models.interface import AeroTwinModel, export_model_info
 from backend.models.losses import (
     LossWeights,
     PINNLossBreakdown,
@@ -33,6 +34,7 @@ from backend.models.trainer import (
 )
 
 __all__ = [
+    "AeroTwinModel",
     "BaselineMLPConfig",
     "BaselineThermalMLP",
     "BoundaryGeometry2D",
@@ -49,6 +51,7 @@ __all__ = [
     "compute_2d_pinn_loss",
     "encode_condition_vector",
     "evaluate_si_predictions",
+    "export_model_info",
     "extract_boundary_geometry",
     "resolve_device",
     "sample_interior_points_on_mesh",

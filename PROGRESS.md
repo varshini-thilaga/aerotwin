@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Last Updated:** 2026-12-20
+- **Last Updated:** 2026-12-21
 
 ---
 
@@ -53,9 +53,21 @@
 
 ---
 
-## Next Step (Day 10 / M6)
+## Next Step (Day 11 Mid-Project Audit & M6)
 
-- **2D PINN Refinement & Adaptive Collocation / Loss Balancing:** Extend 2D PINN training (longer Adam + L-BFGS schedule, multi-condition training across Reference Dataset v1), and begin adaptive residual-based collocation sampling and gradient-norm loss balancing.
+- **Day 11 Mid-Project Audit:** Review Phase 1 scientific foundation, verified FEM Reference Dataset v1, Baseline NN, and 1D/2D PINN prototypes before proceeding to M6 (adaptive collocation sampling and loss balancing).
+
+---
+
+## Day 10: Baseline NN & PINN Completion, `AeroTwinModel` Interface & Audit Prep (`COMPLETE`)
+- **Files created/modified:**
+  - [`backend/models/interface.py`](backend/models/interface.py) & [`models/interface.py`](models/interface.py): implemented `AeroTwinModel` (M1 `PDEResidualModel` + `PredictionResult` wrapper with `from_checkpoint`, autograd SI gradients, and `compute_pde_residual`).
+  - [`experiments/run_day10_comparison.py`](experiments/run_day10_comparison.py), [`experiments/results/day10_comparison.json`](experiments/results/day10_comparison.json), [`experiments/figures/day10_comparison/1d_baseline_vs_pinn.png`](experiments/figures/day10_comparison/1d_baseline_vs_pinn.png).
+  - [`backend/tests/test_day10_validation.py`](backend/tests/test_day10_validation.py) & [`docs/day10_completion_report.md`](docs/day10_completion_report.md).
+- **Measured Day 10 Results (`cpu`, `seed=42`):**
+  - 1D Baseline MLP (`96` noisy sensors `t<=15s`): `MAE = 6.96 K`, `RMSE = 9.75 K`, `Scaled Rel L2 = 0.0409` (`full_domain`).
+  - 1D PINN (pure physics, zero sensor data): `MAE = 9.08 K`, `RMSE = 11.41 K`, `Scaled Rel L2 = 0.0479` (`full_domain`), `Max Extrap Err = 17.53 K` (vs `37.90 K` baseline).
+  - `AeroTwinModel` 2D checkpoint verification at `t = 20 s`: PINN `MAE = 15.09 K` (`PDE L2 scaled = 0.0226`) vs Baseline `MAE = 94.16 K`.
 
 ---
 

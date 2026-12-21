@@ -1,6 +1,7 @@
-"""Top-level re-exports for AeroTwin Day 9 baseline NN and PINN modules."""
+"""Top-level re-exports for AeroTwin baseline NN, PINN, and AeroTwinModel interface."""
 
 from backend.models import (
+    AeroTwinModel,
     BaselineMLPConfig,
     BaselineThermalMLP,
     BoundaryGeometry2D,
@@ -17,6 +18,7 @@ from backend.models import (
     compute_2d_pinn_loss,
     encode_condition_vector,
     evaluate_si_predictions,
+    export_model_info,
     extract_boundary_geometry,
     resolve_device,
     sample_interior_points_on_mesh,
@@ -27,6 +29,7 @@ from backend.models import (
 )
 
 __all__ = [
+    "AeroTwinModel",
     "BaselineMLPConfig",
     "BaselineThermalMLP",
     "BoundaryGeometry2D",
@@ -43,6 +46,7 @@ __all__ = [
     "compute_2d_pinn_loss",
     "encode_condition_vector",
     "evaluate_si_predictions",
+    "export_model_info",
     "extract_boundary_geometry",
     "resolve_device",
     "sample_interior_points_on_mesh",
