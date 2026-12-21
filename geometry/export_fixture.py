@@ -27,7 +27,11 @@ def synthetic_field(mesh: dict, nt: int = 40, t_end: float = 20.0) -> dict:
     ramp = 1 - np.exp(-times / 6.0)
     T = 300 + 900 * ramp[:, None] * shape[None, :]                      # [nt, nn] Kelvin
     std = 3 + 25 * (1 - shape)[None, :] * ramp[:, None]                 # fake uncertainty
-    return {"times": times.tolist(), "T": T.astype(np.float32), "std": std.astype(np.float32)}
+    # FAKE reference ("ground truth") field so the compare view can be built before real solver data exists.
+    bump = 15 * np.exp(-((xy[:, 0] - 0.035) / 0.008) ** 2)
+    ref = T - ramp[:, None] * (bump[None, :] + 5 * (xy[:, 1] > 0)[None, :])
+    return {"times": times.tolist(), "T": T.astype(np.float32), "std": std.astype(np.float32),
+            "reference": ref.astype(np.float32)}
 
 
 def main() -> None:
@@ -48,6 +52,7 @@ def main() -> None:
         "times": f["times"],
         "temperature": np.round(f["T"], 2).tolist(),
         "std": np.round(f["std"], 2).tolist(),
+        "reference": np.round(f["reference"], 2).tolist(),
         "synthetic": True,
     }
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)

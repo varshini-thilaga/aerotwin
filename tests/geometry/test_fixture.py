@@ -1,0 +1,27 @@
+import numpy as np
+
+from geometry.export_fixture import synthetic_field
+from geometry.mesh_gen import generate_mesh
+
+
+def test_fixture_shapes_match_mesh():
+    m = generate_mesh()
+    f = synthetic_field(m, nt=5)
+    nn = len(m["nodes"])
+    assert f["T"].shape == (5, nn)
+    assert f["std"].shape == (5, nn)
+    assert f["reference"].shape == (5, nn)
+
+
+def test_reference_differs_from_prediction_but_stays_close():
+    m = generate_mesh()
+    f = synthetic_field(m, nt=5)
+    err = np.abs(f["T"] - f["reference"])
+    assert err.max() > 1.0          # there is something to compare
+    assert err.max() < 40.0         # but it is a realistic-sized error
+
+
+def test_reference_matches_at_time_zero():
+    m = generate_mesh()
+    f = synthetic_field(m, nt=5)
+    assert np.allclose(f["T"][0], f["reference"][0])
