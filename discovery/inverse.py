@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.stats import norm
 
 from discovery.identifiability import (
     DEFAULT_PARAM_BOUNDS,
@@ -35,6 +36,8 @@ from discovery.identifiability import (
     ThermalProblemSpec,
     analytical_robin_slab_temperature,
     estimate_parameters_nls,
+    make_fem_solver_forward,
+    make_scientific_engine_forward,
 )
 
 DEFAULT_ESTIMATOR_BOUNDS: dict[str, tuple[float, float]] = {
@@ -55,6 +58,7 @@ class InverseEstimationConfig:
     )
     max_nfev: int = 200
     condition_threshold: float = 1e4
+    confidence_level: float = 0.95
     n_restarts: int = 1
     restart_spread_log: float = 0.35
     seed: int = 42
@@ -76,6 +80,10 @@ class InverseEstimationConfig:
             raise ValueError("max_nfev must be >= 1")
         if float(self.condition_threshold) <= 1.0:
             raise ValueError("condition_threshold must be > 1.0")
+        if not (0.0 < float(self.confidence_level) < 1.0):
+            raise ValueError(
+                f"confidence_level must lie strictly in (0, 1), got {self.confidence_level}"
+            )
         if int(self.n_restarts) < 1:
             raise ValueError("n_restarts must be >= 1")
         if float(self.restart_spread_log) <= 0.0:
@@ -112,18 +120,39 @@ class InverseEstimationConfig:
 
 @dataclass(frozen=True)
 class MultiStartEstimationResult:
-    """Best inverse estimate paired with restart dispersion and fit diagnostics."""
+    """Best inverse estimate paired with confidence intervals, spread, and convergence."""
 
     best: ParameterEstimationOutput
+    confidence_level: float
+    confidence_intervals: dict[str, tuple[float, float]]
     wrms_obs: float
     restart_estimates: tuple[dict[str, float], ...]
     restart_rms_K: tuple[float, ...]
     restart_converged: tuple[bool, ...]
     parameter_spread_std: dict[str, float]
 
+    @property
+    def estimates(self) -> dict[str, float]:
+        """Point estimates of target parameters in SI units."""
+        return self.best.estimates
+
+    @property
+    def uncertainties(self) -> dict[str, float]:
+        """CRLB 1-sigma standard errors in SI units."""
+        return self.best.uncertainties
+
+    @property
+    def converged(self) -> bool:
+        """Whether the selected nonlinear least-squares run converged."""
+        return self.best.converged
+
     def to_parameter_estimate_result(self, metadata: Any) -> Any:
         """Convert to ``backend.inference.contracts.ParameterEstimateResult``."""
         res = self.best.to_parameter_estimate_result(metadata)
+        res.sensitivity["confidence_level"] = self.confidence_level
+        res.sensitivity["confidence_intervals"] = {
+            k: list(v) for k, v in self.confidence_intervals.items()
+        }
         res.sensitivity["wrms_obs"] = self.wrms_obs
         res.sensitivity["residual_rms_K"] = self.best.residual_rms_K
         res.sensitivity["n_restarts"] = len(self.restart_estimates)
@@ -275,6 +304,11 @@ def _coerce_observations_and_spec(
         spec = initial_spec if initial_spec is not None else ThermalProblemSpec()
         return observations, spec
 
+    # Duck-typed Person 1 SensorObservationDataset (t_s, sensor_x_m, sensor_y_m, ...)
+    if hasattr(observations, "sensor_x_m") and hasattr(observations, "sensor_y_m"):
+        obs, parsed_spec = observations_from_sensor_dataset(observations)
+        return obs, (initial_spec if initial_spec is not None else parsed_spec)
+
     # Duck-typed AeroTwin ObservationBatch (x_m, y_m, t_s, temperature_K, conditions, ...)
     if hasattr(observations, "conditions") and hasattr(observations, "temperature_K"):
         obs = ObservationData.from_observation_batch(observations)
@@ -292,9 +326,27 @@ def _coerce_observations_and_spec(
         return obs, spec
 
     raise TypeError(
-        "observations must be ObservationData or AeroTwin ObservationBatch, "
+        "observations must be ObservationData, SensorObservationDataset, or ObservationBatch, "
         f"got {type(observations).__name__}"
     )
+
+
+def _compute_confidence_intervals(
+    estimates: Mapping[str, float],
+    uncertainties: Mapping[str, float],
+    confidence_level: float,
+) -> dict[str, tuple[float, float]]:
+    """Compute symmetric Wald confidence intervals from CRLB standard errors."""
+    z_crit = float(norm.ppf(0.5 + 0.5 * confidence_level))
+    intervals: dict[str, tuple[float, float]] = {}
+    for name, est in estimates.items():
+        std = float(uncertainties[name])
+        if not math.isfinite(std):
+            intervals[name] = (float("-inf"), float("inf"))
+        else:
+            half_width = z_crit * std
+            intervals[name] = (float(est - half_width), float(est + half_width))
+    return intervals
 
 
 def _compute_wrms(
@@ -351,6 +403,32 @@ class InverseThermalEstimator:
         self.forward_fn: ForwardModelFn = forward_fn or analytical_robin_slab_temperature
         self.config: InverseEstimationConfig = config or InverseEstimationConfig()
 
+    @classmethod
+    def from_fem_solver(
+        cls,
+        solver: Any,
+        mesh: Any,
+        base_conditions: Any,
+        *,
+        run_config: Any = None,
+        config: InverseEstimationConfig | None = None,
+    ) -> InverseThermalEstimator:
+        """Create estimator backed by Person 1's ``FEMHeatSolver``."""
+        fwd = make_fem_solver_forward(solver, mesh, base_conditions, run_config=run_config)
+        return cls(forward_fn=fwd, config=config)
+
+    @classmethod
+    def from_model(
+        cls,
+        model: Any,
+        base_conditions: Any,
+        *,
+        config: InverseEstimationConfig | None = None,
+    ) -> InverseThermalEstimator:
+        """Create estimator backed by Person 1's ``AeroTwinModel`` or ``ScientificEngine``."""
+        fwd = make_scientific_engine_forward(model, base_conditions)
+        return cls(forward_fn=fwd, config=config)
+
     def estimate(
         self,
         observations: ObservationData | Any,
@@ -392,8 +470,15 @@ class InverseThermalEstimator:
             name: float(np.std([o.estimates[name] for o in outputs], ddof=0))
             for name in cfg.param_names
         }
+        ci = _compute_confidence_intervals(
+            best_out.estimates,
+            best_out.uncertainties,
+            cfg.confidence_level,
+        )
         return MultiStartEstimationResult(
             best=best_out,
+            confidence_level=cfg.confidence_level,
+            confidence_intervals=ci,
             wrms_obs=best_wrms,
             restart_estimates=tuple(dict(o.estimates) for o in outputs),
             restart_rms_K=tuple(float(o.residual_rms_K) for o in outputs),
@@ -432,6 +517,7 @@ class InverseThermalEstimator:
             bounds=self.config.bounds,
             max_nfev=self.config.max_nfev,
             condition_threshold=self.config.condition_threshold,
+            confidence_level=self.config.confidence_level,
             n_restarts=self.config.n_restarts,
             restart_spread_log=self.config.restart_spread_log,
             seed=self.config.seed,
@@ -463,6 +549,7 @@ def estimate_k_and_h(
     bounds: Mapping[str, tuple[float, float]] | None = None,
     max_nfev: int = 200,
     condition_threshold: float = 1e4,
+    confidence_level: float = 0.95,
     n_restarts: int = 1,
     seed: int = 42,
 ) -> MultiStartEstimationResult:
@@ -475,6 +562,7 @@ def estimate_k_and_h(
         bounds=bound_map,
         max_nfev=max_nfev,
         condition_threshold=condition_threshold,
+        confidence_level=confidence_level,
         n_restarts=n_restarts,
         seed=seed,
     )
