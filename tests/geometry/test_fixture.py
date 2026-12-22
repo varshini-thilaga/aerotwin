@@ -25,3 +25,28 @@ def test_reference_matches_at_time_zero():
     m = generate_mesh()
     f = synthetic_field(m, nt=5)
     assert np.allclose(f["T"][0], f["reference"][0])
+
+
+def test_measurements_have_one_series_per_sensor():
+    from geometry.export_fixture import SENSORS, synthetic_measurements
+    m = generate_mesh()
+    f = synthetic_field(m, nt=40)
+    meas = synthetic_measurements(m, f)
+    assert set(meas) == {s["id"] for s in SENSORS}
+    assert all(len(v) == 40 for v in meas.values())
+
+
+def test_only_the_fault_sensor_deviates_strongly():
+    from geometry.export_fixture import SENSORS, synthetic_measurements
+    m = generate_mesh()
+    f = synthetic_field(m, nt=40)
+    meas = synthetic_measurements(m, f)
+    xy = m["nodes"].astype(float)
+    for s in SENSORS:
+        node = int(np.argmin((xy[:, 0] - s["x"]) ** 2 + (xy[:, 1] - s["y"]) ** 2))
+        dev = np.abs(np.asarray(meas[s["id"]]) - f["T"][:, node])
+        if s["id"] == "S3":
+            assert dev[-1] > 40
+            assert dev[0] < 10
+        else:
+            assert dev.max() < 12
