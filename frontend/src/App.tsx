@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
 import { cssGradient, rangeOf } from "./components/Colormap";
+import AnomalyPanel from "./components/AnomalyPanel";
 import CompareView from "./components/CompareView";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
 import SensorReadout from "./components/SensorReadout";
 import TimeSlider from "./components/TimeSlider";
+import { detectAnomalies, firstAnomalyFrame } from "./anomalies";
 import { findHotspots, reliabilityLevel } from "./reliability";
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer, ViewMode } from "./types";
@@ -31,8 +33,28 @@ export default function App() {
       .catch((e: Error) => setError(`Could not load ${FIXTURE_URL}: ${e.message}. Run geometry/export_fixture.py first.`));
   }, []);
 
-  const sensors = useMemo(() => (data ? snapSensors(data.nodes, PLACEHOLDER_SENSORS) : []), [data]);
-  const markers = useMemo(() => (overlays.sensors ? sensors : []), [overlays.sensors, sensors]);
+  const sensors = useMemo(
+    () => (data ? snapSensors(data.nodes, data.sensors ?? PLACEHOLDER_SENSORS) : []),
+    [data],
+  );
+  const anomalies = useMemo(
+    () => (data?.measurements ? detectAnomalies(sensors, data.temperature, data.std, data.measurements, frame) : []),
+    [data, sensors, frame],
+  );
+  const firstFlagged = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    if (!data?.measurements) return out;
+    for (const s of sensors) {
+      const f = firstAnomalyFrame(s, data.temperature, data.std, data.measurements[s.id]);
+      out[s.id] = f == null ? null : data.times[f]!;
+    }
+    return out;
+  }, [data, sensors]);
+  const markers = useMemo(() => {
+    if (!overlays.sensors) return [];
+    const bad = new Set(anomalies.filter((a) => a.anomalous).map((a) => a.id));
+    return sensors.map((s) => (bad.has(s.id) ? { ...s, color: 0xd64541 } : s));
+  }, [overlays.sensors, sensors, anomalies]);
 
   const stdFrame = data ? data.std[frame] : undefined;
   const level = useMemo(() => (stdFrame ? reliabilityLevel(stdFrame) : "high"), [stdFrame]);
@@ -99,6 +121,10 @@ export default function App() {
           selected={probe}
           onSelect={setProbe}
         />
+      )}
+
+      {!compare && anomalies.length > 0 && (
+        <AnomalyPanel results={anomalies} firstFlagged={firstFlagged} onSelect={setProbe} />
       )}
 
       {!compare && overlays.hotspots && hotspots.length > 0 && (

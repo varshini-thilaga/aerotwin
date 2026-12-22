@@ -12,7 +12,7 @@ interface Props {
   extruded: boolean;
   onPick?: (node: number) => void;   // called with the nearest node when the blade is clicked
   selected?: number | null;          // node to mark with a ring
-  sensors?: { x: number; y: number }[];  // sensor positions in metres, drawn as markers
+  sensors?: { x: number; y: number; color?: number }[];  // sensor positions in metres (optional colour), drawn as markers
   showBoundaries?: boolean;          // draw boundary edges as lines
   flags?: { x: number; y: number }[];    // hotspot positions in metres, drawn as orange rings
 }
@@ -20,7 +20,7 @@ interface Props {
 const MM = 1000;                    // metres -> scene units (mm)
 const DEPTH_MM = 12;                // extrusion depth, visualisation only
 
-const NO_SENSORS: { x: number; y: number }[] = [];
+const NO_SENSORS: { x: number; y: number; color?: number }[] = [];
 
 function disposeObject(obj: THREE.Object3D) {
   obj.traverse((o) => {
@@ -226,9 +226,9 @@ export default function BladeViewer({ mesh, values, range, extruded, onPick, sel
     }
     if (sensors.length === 0) return;
     const group = new THREE.Group();
-    for (const { x, y } of sensors) {
+    for (const { x, y, color } of sensors) {
       const rim = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshBasicMaterial({ color: 0x111827 }));
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), new THREE.MeshBasicMaterial({ color: 0x14a37f }));
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), new THREE.MeshBasicMaterial({ color: color ?? 0x14a37f }));
       rim.position.set(x * MM, y * MM, 0.3);
       disc.position.set(x * MM, y * MM, 0.35);
       group.add(rim, disc);

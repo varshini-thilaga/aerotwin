@@ -58,3 +58,16 @@ select, input[type="range"] { font: inherit; }
 .cmp figcaption { color: var(--muted); font-size: 13px; }
 .cmp .viewer { flex: none; height: 230px; min-height: 0; }
 .metrics { margin: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.anomaly { padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.anomaly-head { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.anomaly-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.arow-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); cursor: pointer; }
+.arow.bad .arow-main { border-color: #d64541; }
+.arow-why { margin: 4px 8px 6px; font-size: 13px; color: var(--ink); }
+.pill { margin-left: auto; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.pill-ok { background: #dff3e6; color: #14532d; }
+.pill-bad { background: #fbdcd8; color: #7a1a12; }
+@media (prefers-color-scheme: dark) {
+  .pill-ok { background: #173a26; color: #a9e3bc; }
+  .pill-bad { background: #4a1d19; color: #f4b2aa; }
+}
