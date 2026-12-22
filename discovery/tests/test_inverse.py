@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.stats import norm
 
 from discovery import (
     PARAM_UNITS,
@@ -282,6 +284,8 @@ def test_estimate_parameters_contract_integration() -> None:
         assert res_kh.units["k_W_per_mK"] == PARAM_UNITS["k_W_per_mK"]
         assert "fisher_condition_number" in res_kh.sensitivity
         assert "wrms_obs" in res_kh.sensitivity
+        assert res_kh.sensitivity["confidence_level"] == pytest.approx(0.95)
+        assert "k_W_per_mK" in res_kh.sensitivity["confidence_intervals"]
 
         # Standard ScientificEngine signature (estimate_alpha=True, estimate_h=True)
         res_ah = estimator.estimate_parameters(batch, estimate_alpha=True, estimate_h=True)
@@ -347,3 +351,189 @@ def test_inverse_validation_errors(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         load_observations_from_sensor_archive(tmp_path / "missing.npz")
+
+    with pytest.raises(ValueError, match="confidence_level"):
+        InverseEstimationConfig(confidence_level=1.2)
+
+
+def test_confidence_intervals_and_singular_bounds() -> None:
+    """Verify exact Wald confidence intervals and (-inf, +inf) handling when singular."""
+    true_spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    obs = _generate_transient_sensor_grid(true_spec, noise_std_K=1.0, seed=17)
+    init_spec = ThermalProblemSpec(k_W_per_mK=14.0, h_top_W_per_m2K=1400.0)
+
+    res_95 = estimate_k_and_h(
+        analytical_robin_slab_temperature, obs, init_spec, confidence_level=0.95
+    )
+    res_90 = estimate_k_and_h(
+        analytical_robin_slab_temperature, obs, init_spec, confidence_level=0.90
+    )
+    assert res_95.converged is True
+    assert res_95.confidence_level == pytest.approx(0.95)
+    z_95 = float(norm.ppf(0.975))
+    for name in ("k_W_per_mK", "h_top_W_per_m2K"):
+        lo_95, hi_95 = res_95.confidence_intervals[name]
+        lo_90, hi_90 = res_90.confidence_intervals[name]
+        est = res_95.estimates[name]
+        std = res_95.uncertainties[name]
+        assert lo_95 == pytest.approx(est - z_95 * std, rel=1e-10)
+        assert hi_95 == pytest.approx(est + z_95 * std, rel=1e-10)
+        assert (hi_90 - lo_90) < (hi_95 - lo_95)
+
+    # At t == 0, temperature is T0 independent of k and h -> singular FIM -> (-inf, +inf) CI
+    obs_t0 = ObservationData(
+        x_m=np.array([0.005, 0.010, 0.015]),
+        y_m=np.array([0.002, 0.005, 0.008]),
+        t_s=np.zeros(3, dtype=np.float64),
+        temperature_K=np.full(3, 300.0, dtype=np.float64),
+        noise_std_K=1.0,
+    )
+    res_sing = estimate_k_and_h(analytical_robin_slab_temperature, obs_t0, init_spec)
+    assert res_sing.best.identifiability.is_identifiable is False
+    assert math.isinf(res_sing.confidence_intervals["k_W_per_mK"][0])
+    assert math.isinf(res_sing.confidence_intervals["k_W_per_mK"][1])
+
+
+def test_from_fem_solver_from_model_and_direct_sensor_dataset() -> None:
+    """Verify InverseThermalEstimator.from_fem_solver, from_model, and SensorObservationDataset."""
+
+    @dataclass(frozen=True)
+    class _MockDomain:
+        Lx_m: float = 0.02
+        Ly_m: float = 0.01
+        t_max_s: float = 20.0
+        x_min_m: float = 0.0
+        y_min_m: float = 0.0
+
+    @dataclass(frozen=True)
+    class _MockBoundary:
+        bc_type: str
+        h_W_per_m2K: float | None = None
+        T_inf_K: float | None = None
+
+    @dataclass(frozen=True)
+    class _MockMaterial:
+        k_W_per_mK: float
+        rho_kg_per_m3: float
+        cp_J_per_kgK: float
+
+    @dataclass(frozen=True)
+    class _MockConditions:
+        domain: _MockDomain = field(default_factory=_MockDomain)
+        initial_temperature_K: float = 300.0
+        peak_gas_temperature_K: float = 1400.0
+        h_scale: float = 1.0
+        nominal_heat_source_W_per_m3: float = 0.0
+        top_outer: _MockBoundary = field(
+            default_factory=lambda: _MockBoundary("robin", 1000.0, 1400.0)
+        )
+        bottom_cooling: _MockBoundary = field(
+            default_factory=lambda: _MockBoundary("robin", 500.0, 300.0)
+        )
+
+        @property
+        def effective_h_top_W_per_m2K(self) -> float | None:
+            if self.top_outer.h_W_per_m2K is None:
+                return None
+            return self.h_scale * self.top_outer.h_W_per_m2K
+
+    bc_enum = SimpleNamespace(ROBIN="robin", NEUMANN="neumann", DIRICHLET="dirichlet")
+    fake_pkg = ModuleType("backend.physics.types")
+    fake_pkg.BoundaryConditionType = bc_enum  # type: ignore[attr-defined]
+    fake_pkg.MaterialProperties = _MockMaterial  # type: ignore[attr-defined]
+
+    class _FakeFEMSolution:
+        def __init__(self, spec: ThermalProblemSpec) -> None:
+            self.t_s = np.array([0.0, 1.0, 4.0, 10.0, 20.0], dtype=np.float64)
+            self._spec = spec
+
+        def evaluate_at_points(
+            self, x_m: np.ndarray, y_m: np.ndarray, time_index: int = -1
+        ) -> np.ndarray:
+            t_arr = np.full_like(x_m, float(self.t_s[time_index]), dtype=np.float64)
+            return analytical_robin_slab_temperature(x_m, y_m, t_arr, self._spec)
+
+    class _FakeFEMHeatSolver:
+        def solve(
+            self,
+            mesh: object,
+            material: _MockMaterial,
+            conditions: _MockConditions,
+            *,
+            run_config: object = None,
+        ) -> _FakeFEMSolution:
+            del mesh, run_config
+            return _FakeFEMSolution(ThermalProblemSpec.from_aerotwin_types(conditions, material))
+
+    class _FakeAeroTwinModel:
+        def predict(
+            self,
+            x_m: np.ndarray,
+            y_m: np.ndarray,
+            t_s: np.ndarray,
+            conditions: _MockConditions,
+            material: _MockMaterial,
+            *,
+            return_gradients: bool = True,
+            return_spread: bool = False,
+        ) -> SimpleNamespace:
+            del return_gradients, return_spread
+            spec = ThermalProblemSpec.from_aerotwin_types(conditions, material)
+            return SimpleNamespace(
+                temperature_K=analytical_robin_slab_temperature(x_m, y_m, t_s, spec)
+            )
+
+    prev = sys.modules.get("backend.physics.types")
+    sys.modules["backend.physics.types"] = fake_pkg
+    try:
+        base_cond = _MockConditions()
+        true_spec = ThermalProblemSpec(k_W_per_mK=22.0, h_top_W_per_m2K=1100.0)
+        t_s = np.array([1.0, 4.0, 10.0, 20.0], dtype=np.float64)
+        sx = np.array([0.005, 0.010, 0.015, 0.010], dtype=np.float64)
+        sy = np.array([0.002, 0.005, 0.008, 0.010], dtype=np.float64)
+        t_grid, x_grid = np.meshgrid(t_s, sx, indexing="ij")
+        _, y_grid = np.meshgrid(t_s, sy, indexing="ij")
+        clean = analytical_robin_slab_temperature(
+            x_grid.ravel(), y_grid.ravel(), t_grid.ravel(), true_spec
+        ).reshape(t_s.size, sx.size)
+        rng = np.random.default_rng(21)
+        noisy = clean + rng.normal(0.0, 0.5, size=clean.shape)
+        dataset = SimpleNamespace(
+            t_s=t_s,
+            sensor_x_m=sx,
+            sensor_y_m=sy,
+            clean_temperature_K=clean,
+            noisy_temperature_K=noisy,
+            noise_std_K=0.5,
+            conditions={
+                "initial_temperature_K": 300.0,
+                "peak_gas_temperature_K": 1400.0,
+                "h_scale": 1.0,
+                "nominal_heat_source_W_per_m3": 0.0,
+                "domain": {"Lx_m": 0.02, "Ly_m": 0.01, "t_max_s": 20.0},
+                "top_outer": {"bc_type": "robin", "h_W_per_m2K": 800.0, "T_inf_K": 1400.0},
+                "bottom_cooling": {"bc_type": "robin", "h_W_per_m2K": 500.0, "T_inf_K": 300.0},
+            },
+            material={"k_W_per_mK": 15.0, "rho_kg_per_m3": 8200.0, "cp_J_per_kgK": 500.0},
+        )
+
+        fem_est = InverseThermalEstimator.from_fem_solver(
+            _FakeFEMHeatSolver(), object(), base_cond
+        )
+        res_fem = fem_est.estimate(dataset)
+        assert res_fem.converged is True
+        assert res_fem.estimates["k_W_per_mK"] == pytest.approx(22.0, rel=0.05)
+        assert res_fem.estimates["h_top_W_per_m2K"] == pytest.approx(1100.0, rel=0.05)
+        assert res_fem.confidence_intervals["k_W_per_mK"][0] < 22.0
+        assert res_fem.confidence_intervals["k_W_per_mK"][1] > 22.0
+
+        model_est = InverseThermalEstimator.from_model(_FakeAeroTwinModel(), base_cond)
+        res_model = model_est.estimate(dataset)
+        assert res_model.converged is True
+        assert res_model.estimates["k_W_per_mK"] == pytest.approx(22.0, rel=0.05)
+        assert res_model.estimates["h_top_W_per_m2K"] == pytest.approx(1100.0, rel=0.05)
+    finally:
+        if prev is None:
+            sys.modules.pop("backend.physics.types", None)
+        else:
+            sys.modules["backend.physics.types"] = prev
