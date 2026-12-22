@@ -471,6 +471,68 @@ def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
     assert ErrorResponse.model_validate(missing_del.json()).error_type == "NotFoundError"
 
 
+def test_sensor_ingest_json_persist_true_and_retrieve() -> None:
+    """Verify JSON ingestion with persist=true stores and retrieves observations in SQLite."""
+    payload = {
+        "observations": [
+            {
+                "x_m": 0.004,
+                "y_m": 0.002,
+                "t_s": 3.0,
+                "temperature_K": 335.5,
+                "noise_std_K": 0.4,
+            },
+            {
+                "x_m": 0.016,
+                "y_m": 0.008,
+                "t_s": 15.0,
+                "temperature_K": 645.0,
+                "noise_std_K": 0.9,
+            },
+        ],
+        "persist": True,
+        "label": "  json_persisted_run  ",
+    }
+    ingest_res = client.post("/api/v1/sensors/ingest/json", json=payload)
+    assert ingest_res.status_code == 200
+    ingested = SensorIngestionResponse.model_validate(ingest_res.json())
+    assert ingested.schema_version == INTERFACE_SCHEMA_VERSION
+    assert ingested.source_format == "json"
+    assert ingested.batch_id is not None
+    assert ingested.label == "json_persisted_run"
+    assert ingested.created_at is not None
+    assert ingested.observation_count == 2
+    assert ingested.summary.has_noise_std is True
+    assert ingested.summary.temperature_range_K == [335.5, 645.0]
+    assert ingested.observations["x_m"] == [0.004, 0.016]
+    assert ingested.observations["y_m"] == [0.002, 0.008]
+    assert ingested.observations["t_s"] == [3.0, 15.0]
+    assert ingested.observations["temperature_K"] == [335.5, 645.0]
+    assert ingested.observations["noise_std_K"] == [0.4, 0.9]
+
+    list_res = client.get("/api/v1/sensors/batches")
+    assert list_res.status_code == 200
+    batch_list = SensorBatchListResponse.model_validate(list_res.json())
+    assert len(batch_list.batches) == 1
+    listed_item = batch_list.batches[0]
+    assert listed_item.batch_id == ingested.batch_id
+    assert listed_item.source_format == "json"
+    assert listed_item.label == "json_persisted_run"
+    assert listed_item.observation_count == 2
+
+    detail_res = client.get(f"/api/v1/sensors/batches/{ingested.batch_id}")
+    assert detail_res.status_code == 200
+    retrieved = SensorIngestionResponse.model_validate(detail_res.json())
+    assert retrieved.batch_id == ingested.batch_id
+    assert retrieved.source_format == "json"
+    assert retrieved.label == "json_persisted_run"
+    assert retrieved.created_at == ingested.created_at
+    assert retrieved.observation_count == 2
+    assert retrieved.summary == ingested.summary
+    assert retrieved.observations == ingested.observations
+    assert retrieved.units == ingested.units
+
+
 def test_sensor_batches_pagination_limit_and_offset() -> None:
     """Verify GET /api/v1/sensors/batches supports limit and offset pagination newest-first."""
     created_ids: list[int] = []
