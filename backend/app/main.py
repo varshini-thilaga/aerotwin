@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 
 import numpy as np
@@ -19,6 +20,8 @@ from backend.app.schemas import (
     MaterialPropertiesRequest,
     PointPredictionRequest,
     PointPredictionResponse,
+    ReliabilityAssessmentRequest,
+    ReliabilityAssessmentResponse,
     SensorBatchDeleteResponse,
     SensorBatchListResponse,
     SensorCsvIngestionRequest,
@@ -313,6 +316,47 @@ def create_app() -> FastAPI:
             },
             "units": dict(analysis.units),
             "metadata": analysis.metadata.to_dict(),
+        }
+
+    @application.post(
+        "/api/v1/reliability/assess",
+        response_model=ReliabilityAssessmentResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["reliability"],
+    )
+    def assess_reliability(
+        payload: ReliabilityAssessmentRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+    ) -> dict[str, object]:
+        """Evaluate pointwise prediction uncertainty and out-of-range reliability flags."""
+        conditions = (
+            replace(runtime.conditions, h_scale=payload.h_scale)
+            if payload.h_scale is not None
+            else runtime.conditions
+        )
+        material = _resolve_material(payload.material, runtime.material)
+        assessment = runtime.engine.assess_reliability(
+            np.asarray(payload.x_m, dtype=np.float64),
+            np.asarray(payload.y_m, dtype=np.float64),
+            np.asarray(payload.t_s, dtype=np.float64),
+            conditions,
+            material,
+        )
+        return {
+            "schema_version": assessment.schema_version,
+            "count": int(assessment.uncertainty_K.size),
+            "uncertainty_K": assessment.uncertainty_K.tolist(),
+            "is_reliable": assessment.is_reliable.tolist(),
+            "reliability_flags": {
+                name: flags.tolist() for name, flags in assessment.reliability_flags.items()
+            },
+            "diagnostics": dict(assessment.diagnostics),
+            "units": dict(assessment.units),
+            "metadata": assessment.metadata.to_dict(),
         }
 
     @application.post(

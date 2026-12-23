@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
     PointPredictionResponse,
+    ReliabilityAssessmentResponse,
     SensorBatchDeleteResponse,
     SensorBatchListResponse,
     SensorIngestionResponse,
@@ -32,7 +34,7 @@ from backend.inference import (
     ThermalThresholds,
     load_temperature_field_json,
 )
-from backend.physics import UNITS
+from backend.physics import UNITS, MaterialProperties
 
 client = TestClient(app)
 
@@ -81,6 +83,7 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/api/v1/predict" in spec["paths"]
     assert "/api/v1/predict/field" in spec["paths"]
     assert "/api/v1/analyze/thermal" in spec["paths"]
+    assert "/api/v1/reliability/assess" in spec["paths"]
     assert "/api/v1/sensors/ingest/csv" in spec["paths"]
     assert "/api/v1/sensors/ingest/json" in spec["paths"]
     assert "/api/v1/sensors/batches" in spec["paths"]
@@ -471,6 +474,68 @@ def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
     assert ErrorResponse.model_validate(missing_del.json()).error_type == "NotFoundError"
 
 
+def test_sensor_ingest_json_persist_true_and_retrieve() -> None:
+    """Verify JSON ingestion with persist=true stores and retrieves observations in SQLite."""
+    payload = {
+        "observations": [
+            {
+                "x_m": 0.004,
+                "y_m": 0.002,
+                "t_s": 3.0,
+                "temperature_K": 335.5,
+                "noise_std_K": 0.4,
+            },
+            {
+                "x_m": 0.016,
+                "y_m": 0.008,
+                "t_s": 15.0,
+                "temperature_K": 645.0,
+                "noise_std_K": 0.9,
+            },
+        ],
+        "persist": True,
+        "label": "  json_persisted_run  ",
+    }
+    ingest_res = client.post("/api/v1/sensors/ingest/json", json=payload)
+    assert ingest_res.status_code == 200
+    ingested = SensorIngestionResponse.model_validate(ingest_res.json())
+    assert ingested.schema_version == INTERFACE_SCHEMA_VERSION
+    assert ingested.source_format == "json"
+    assert ingested.batch_id is not None
+    assert ingested.label == "json_persisted_run"
+    assert ingested.created_at is not None
+    assert ingested.observation_count == 2
+    assert ingested.summary.has_noise_std is True
+    assert ingested.summary.temperature_range_K == [335.5, 645.0]
+    assert ingested.observations["x_m"] == [0.004, 0.016]
+    assert ingested.observations["y_m"] == [0.002, 0.008]
+    assert ingested.observations["t_s"] == [3.0, 15.0]
+    assert ingested.observations["temperature_K"] == [335.5, 645.0]
+    assert ingested.observations["noise_std_K"] == [0.4, 0.9]
+
+    list_res = client.get("/api/v1/sensors/batches")
+    assert list_res.status_code == 200
+    batch_list = SensorBatchListResponse.model_validate(list_res.json())
+    assert len(batch_list.batches) == 1
+    listed_item = batch_list.batches[0]
+    assert listed_item.batch_id == ingested.batch_id
+    assert listed_item.source_format == "json"
+    assert listed_item.label == "json_persisted_run"
+    assert listed_item.observation_count == 2
+
+    detail_res = client.get(f"/api/v1/sensors/batches/{ingested.batch_id}")
+    assert detail_res.status_code == 200
+    retrieved = SensorIngestionResponse.model_validate(detail_res.json())
+    assert retrieved.batch_id == ingested.batch_id
+    assert retrieved.source_format == "json"
+    assert retrieved.label == "json_persisted_run"
+    assert retrieved.created_at == ingested.created_at
+    assert retrieved.observation_count == 2
+    assert retrieved.summary == ingested.summary
+    assert retrieved.observations == ingested.observations
+    assert retrieved.units == ingested.units
+
+
 def test_sensor_batches_pagination_limit_and_offset() -> None:
     """Verify GET /api/v1/sensors/batches supports limit and offset pagination newest-first."""
     created_ids: list[int] = []
@@ -730,3 +795,77 @@ def test_analyze_thermal_rejects_invalid_thresholds_and_out_of_domain_grid() -> 
     err_domain = ErrorResponse.model_validate(res_domain.json())
     assert err_domain.error_type == "ValidationError"
     assert "x_m" in err_domain.detail
+
+
+def test_assess_reliability_matches_dummy_engine_and_flags_ood() -> None:
+    """Verify POST /api/v1/reliability/assess flags out-of-domain and out-of-range inputs."""
+    payload = {
+        "x_m": [0.010, 0.025],
+        "y_m": [0.005, 0.005],
+        "t_s": [10.0, 10.0],
+    }
+    response = client.post("/api/v1/reliability/assess", json=payload)
+    assert response.status_code == 200
+    parsed = ReliabilityAssessmentResponse.model_validate(response.json())
+    assert parsed.schema_version == INTERFACE_SCHEMA_VERSION
+    assert parsed.count == 2
+    assert parsed.reliability_flags.out_of_domain == [False, True]
+    assert parsed.reliability_flags.out_of_training_range == [False, True]
+    assert parsed.is_reliable == [True, False]
+    assert parsed.units["uncertainty_K"] == UNITS["temperature"]
+    assert parsed.metadata.is_dummy is True
+
+    runtime = get_scientific_runtime()
+    expected = runtime.engine.assess_reliability(
+        np.asarray(payload["x_m"], dtype=np.float64),
+        np.asarray(payload["y_m"], dtype=np.float64),
+        np.asarray(payload["t_s"], dtype=np.float64),
+        runtime.conditions,
+        runtime.material,
+    )
+    np.testing.assert_allclose(parsed.uncertainty_K, expected.uncertainty_K)
+    assert parsed.diagnostics["param_out_of_training_range"] is False
+
+    ood_param_payload = {
+        "x_m": [0.010],
+        "y_m": [0.005],
+        "t_s": [10.0],
+        "h_scale": 4.0,
+        "material": {
+            "k_W_per_mK": 5.0,
+            "rho_kg_per_m3": 8200.0,
+            "cp_J_per_kgK": 500.0,
+        },
+    }
+    res_ood = client.post("/api/v1/reliability/assess", json=ood_param_payload)
+    assert res_ood.status_code == 200
+    parsed_ood = ReliabilityAssessmentResponse.model_validate(res_ood.json())
+    assert parsed_ood.reliability_flags.out_of_domain == [False]
+    assert parsed_ood.reliability_flags.out_of_training_range == [True]
+    assert parsed_ood.is_reliable == [False]
+    assert parsed_ood.diagnostics["param_out_of_training_range"] is True
+
+    expected_ood = runtime.engine.assess_reliability(
+        np.asarray([0.010], dtype=np.float64),
+        np.asarray([0.005], dtype=np.float64),
+        np.asarray([10.0], dtype=np.float64),
+        replace(runtime.conditions, h_scale=4.0),
+        MaterialProperties(k_W_per_mK=5.0, rho_kg_per_m3=8200.0, cp_J_per_kgK=500.0),
+    )
+    np.testing.assert_allclose(parsed_ood.uncertainty_K, expected_ood.uncertainty_K)
+
+
+def test_assess_reliability_rejects_invalid_requests() -> None:
+    """Verify POST /api/v1/reliability/assess rejects malformed vectors and h_scale."""
+    invalid_payloads: list[dict[str, Any]] = [
+        {"x_m": [], "y_m": [], "t_s": []},
+        {"x_m": [0.01, 0.02], "y_m": [0.005], "t_s": [10.0, 10.0]},
+        {"x_m": [True], "y_m": [0.005], "t_s": [10.0]},
+        {"x_m": [0.01], "y_m": [0.005], "t_s": [10.0], "h_scale": False},
+        {"x_m": [0.01], "y_m": [0.005], "t_s": [10.0], "h_scale": -1.0},
+        {"x_m": [0.01], "y_m": [0.005], "t_s": [10.0], "unexpected": 1},
+    ]
+    for bad in invalid_payloads:
+        res = client.post("/api/v1/reliability/assess", json=bad)
+        assert res.status_code == 422
+        assert ErrorResponse.model_validate(res.json()).error_type == "RequestValidationError"
