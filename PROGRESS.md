@@ -50,3 +50,4 @@
 - Added reliability badge and uncertainty hotspot markers (placeholder thresholds, 21 frontend tests passing)
 - Added compare view (prediction, reference, error) with MAE, RMSE and max error; synthetic reference field in the fixture (25 frontend and 15 geometry tests passing)
 - Added anomaly panel: sensor readings vs model prediction and uncertainty, with explanations and red markers (placeholder thresholds, synthetic readings; 36 frontend and 17 geometry tests passing)
+- Added condition panel (T_gas, h_scale, ramp) with contract-shaped run request, and metrics panel for the model comparison table (placeholder values; 50 frontend and 18 geometry tests passing)
