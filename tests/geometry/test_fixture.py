@@ -50,3 +50,13 @@ def test_only_the_fault_sensor_deviates_strongly():
             assert dev[0] < 10
         else:
             assert dev.max() < 12
+
+
+def test_condition_vector_keys_match_the_contract():
+    import json
+    import pathlib
+    from geometry.export_fixture import main  # noqa: F401  (ensures module imports)
+    path = pathlib.Path("frontend/public/fixtures/blade_v1_fixture.json")
+    if path.exists():
+        cond = json.loads(path.read_text())["condition"]
+        assert set(cond) == {"t_gas_peak_K", "h_scale", "ramp_s"}

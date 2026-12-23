@@ -79,6 +79,7 @@ def main() -> None:
         "temperature": np.round(f["T"], 2).tolist(),
         "std": np.round(f["std"], 2).tolist(),
         "reference": np.round(f["reference"], 2).tolist(),
+        "condition": {"t_gas_peak_K": 1400, "h_scale": 1.0, "ramp_s": 20},   # nominal label; field itself is synthetic
         "sensors": SENSORS,
         "measurements": synthetic_measurements(m, f),
         "synthetic": True,
