@@ -3,17 +3,22 @@ import BladeViewer from "./components/BladeViewer";
 import { cssGradient, rangeOf } from "./components/Colormap";
 import AnomalyPanel from "./components/AnomalyPanel";
 import CompareView from "./components/CompareView";
+import ConditionPanel from "./components/ConditionPanel";
+import MetricsPanel from "./components/MetricsPanel";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
 import SensorReadout from "./components/SensorReadout";
 import TimeSlider from "./components/TimeSlider";
+import { DEFAULT_CONDITION, buildRunRequest, clampCondition, type OperatingCondition, type RunRequest } from "./api/condition";
+import type { MetricsPayload } from "./metricsTable";
 import { detectAnomalies, firstAnomalyFrame } from "./anomalies";
 import { findHotspots, reliabilityLevel } from "./reliability";
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer, ViewMode } from "./types";
 
 const FIXTURE_URL = "/fixtures/blade_v1_fixture.json";
+const METRICS_URL = "/fixtures/metrics_fixture.json";
 
 export default function App() {
   const [data, setData] = useState<BladeData | null>(null);
@@ -24,6 +29,9 @@ export default function App() {
   const [fixedRange, setFixedRange] = useState(true);
   const [probe, setProbe] = useState<number | null>(null);
   const [view, setView] = useState<ViewMode>("single");
+  const [metrics, setMetrics] = useState<MetricsPayload | null>(null);
+  const [condition, setCondition] = useState<OperatingCondition>(DEFAULT_CONDITION);
+  const [pendingRequest, setPendingRequest] = useState<RunRequest | null>(null);
   const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false, hotspots: true });
 
   useEffect(() => {
@@ -32,6 +40,16 @@ export default function App() {
       .then(setData)
       .catch((e: Error) => setError(`Could not load ${FIXTURE_URL}: ${e.message}. Run geometry/export_fixture.py first.`));
   }, []);
+
+  useEffect(() => {
+    fetch(METRICS_URL)
+      .then((r) => (r.ok ? (r.json() as Promise<MetricsPayload>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(setMetrics)
+      .catch(() => setMetrics(null));   // the metrics table is optional
+  }, []);
+
+  const current = useMemo(() => clampCondition(data?.condition ?? DEFAULT_CONDITION), [data]);
+  useEffect(() => setCondition(current), [current]);
 
   const sensors = useMemo(
     () => (data ? snapSensors(data.nodes, data.sensors ?? PLACEHOLDER_SENSORS) : []),
@@ -157,6 +175,31 @@ export default function App() {
         />
       ) : (
         <p className="hint">Click a point on the blade, or a sensor chip, to see its temperature over time.</p>
+      )}
+
+      <details className="more">
+        <summary>Operating conditions</summary>
+        <ConditionPanel
+          condition={condition}
+          current={current}
+          onChange={setCondition}
+          onApply={() => setPendingRequest(buildRunRequest(data.mesh_id, condition))}
+        />
+        {pendingRequest && (
+          <div className="request">
+            <p className="hint">
+              Backend not connected yet. This is the request that would be sent to POST /api/v1/runs:
+            </p>
+            <pre>{JSON.stringify(pendingRequest, null, 2)}</pre>
+          </div>
+        )}
+      </details>
+
+      {metrics && (
+        <details className="more">
+          <summary>Model comparison</summary>
+          <MetricsPanel data={metrics} />
+        </details>
       )}
 
       <TimeSlider times={data.times} frame={frame} onChange={setFrame} />

@@ -71,3 +71,20 @@ select, input[type="range"] { font: inherit; }
   .pill-ok { background: #173a26; color: #a9e3bc; }
   .pill-bad { background: #4a1d19; color: #f4b2aa; }
 }
+.more { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+.more summary { cursor: pointer; font-weight: 600; }
+.condition { display: grid; gap: 10px; margin-top: 8px; }
+.cond-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 20px; }
+.cond-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.cond-field strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.cond-range { font-size: 12px; }
+.cond-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.cond-actions button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); cursor: pointer; }
+.cond-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+.request pre { margin: 4px 0 0; padding: 8px 10px; overflow-x: auto; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.metrics-panel { display: grid; gap: 6px; margin-top: 8px; }
+.table-wrap { overflow-x: auto; }
+.metrics-panel table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.metrics-panel th, .metrics-panel td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.metrics-panel th[scope="row"], .metrics-panel thead th:first-child { text-align: left; }
+.metrics-panel td.best { font-weight: 700; }
