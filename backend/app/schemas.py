@@ -193,26 +193,14 @@ class ErrorResponse(BaseModel):
     error_type: str
 
 
-class PointPredictionRequest(BaseModel):
-    """Request payload for pointwise 2D transient thermal prediction in SI units."""
+class _PointCoordinateVectorsMixin(BaseModel):
+    """Shared pointwise SI coordinate vectors and length/finiteness validation."""
 
     model_config = ConfigDict(extra="forbid")
 
     x_m: list[float] = Field(..., min_length=1, description="Spatial x coordinates in m")
     y_m: list[float] = Field(..., min_length=1, description="Spatial y coordinates in m")
     t_s: list[float] = Field(..., min_length=1, description="Time coordinates in s")
-    return_gradients: bool = Field(
-        default=True,
-        description="Include dT_dx_K_per_m, dT_dy_K_per_m, and dT_dt_K_per_s in response",
-    )
-    return_spread: bool = Field(
-        default=False,
-        description="Include ensemble_spread_K in response",
-    )
-    material: MaterialPropertiesRequest | None = Field(
-        default=None,
-        description="Optional SI material property overrides; uses default config when omitted",
-    )
 
     @field_validator("x_m", "y_m", "t_s", mode="before")
     @classmethod
@@ -227,7 +215,7 @@ class PointPredictionRequest(BaseModel):
         return [_check_finite_float(val, "Coordinate") for val in values]
 
     @model_validator(mode="after")
-    def validate_matching_lengths(self) -> PointPredictionRequest:
+    def validate_matching_lengths(self) -> _PointCoordinateVectorsMixin:
         """Require x_m, y_m, and t_s to have identical lengths."""
         if not (len(self.x_m) == len(self.y_m) == len(self.t_s)):
             raise ValueError(
@@ -235,6 +223,23 @@ class PointPredictionRequest(BaseModel):
                 f"x_m={len(self.x_m)}, y_m={len(self.y_m)}, t_s={len(self.t_s)}"
             )
         return self
+
+
+class PointPredictionRequest(_PointCoordinateVectorsMixin):
+    """Request payload for pointwise 2D transient thermal prediction in SI units."""
+
+    return_gradients: bool = Field(
+        default=True,
+        description="Include dT_dx_K_per_m, dT_dy_K_per_m, and dT_dt_K_per_s in response",
+    )
+    return_spread: bool = Field(
+        default=False,
+        description="Include ensemble_spread_K in response",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional SI material property overrides; uses default config when omitted",
+    )
 
 
 class PointPredictionResponse(BaseModel):
@@ -544,5 +549,59 @@ class ThermalAnalysisResponse(BaseModel):
     severity: Literal["nominal", "elevated", "high", "critical"]
     flags: ThermalFlagsResponse
     thresholds_used: ThermalThresholdsResponse
+    units: dict[str, str]
+    metadata: ModelMetadataResponse
+
+
+class ReliabilityAssessmentRequest(_PointCoordinateVectorsMixin):
+    """Request payload for pointwise uncertainty and out-of-range reliability checks."""
+
+    h_scale: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional gas-side convection scaling override (dimensionless)",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional SI material property overrides; uses default config when omitted",
+    )
+
+    @field_validator("h_scale", mode="before")
+    @classmethod
+    def reject_bool_h_scale(cls, value: Any) -> Any:
+        """Reject boolean h_scale values before float coercion."""
+        return _reject_bool_scalar(value, "h_scale")
+
+    @field_validator("h_scale")
+    @classmethod
+    def check_finite_h_scale(cls, value: float | None) -> float | None:
+        """Reject NaN or Inf h_scale values."""
+        if value is not None:
+            _check_finite_float(value, "h_scale")
+        return value
+
+
+class ReliabilityFlagsResponse(BaseModel):
+    """Pointwise boolean reliability flags from assess_reliability()."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    out_of_domain: list[bool]
+    out_of_training_range: list[bool]
+    high_uncertainty: list[bool]
+    high_pde_residual: list[bool]
+
+
+class ReliabilityAssessmentResponse(BaseModel):
+    """Pointwise uncertainty and reliability diagnostics response in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    count: int
+    uncertainty_K: list[float]
+    is_reliable: list[bool]
+    reliability_flags: ReliabilityFlagsResponse
+    diagnostics: dict[str, Any]
     units: dict[str, str]
     metadata: ModelMetadataResponse
