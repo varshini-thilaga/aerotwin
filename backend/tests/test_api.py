@@ -972,3 +972,42 @@ def test_prediction_runs_rejects_invalid_query_params(
     response = client.get("/api/v1/runs", params=query_params)
     assert response.status_code == 422
     assert ErrorResponse.model_validate(response.json()).error_type == "RequestValidationError"
+
+
+def test_cors_allows_local_frontend_and_rejects_unknown_origin() -> None:
+    """Verify CORS allows Vite dev origins, exposes X-Time, and omits untrusted origins."""
+    origin = "http://localhost:5173"
+    preflight = client.options(
+        "/api/v1/predict/field",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == origin
+    assert "POST" in preflight.headers.get("access-control-allow-methods", "")
+
+    health_res = client.get("/health", headers={"Origin": "http://127.0.0.1:5173"})
+    assert health_res.status_code == 200
+    assert health_res.headers.get("access-control-allow-origin") == "http://127.0.0.1:5173"
+    assert "X-Time" in health_res.headers.get("access-control-expose-headers", "")
+
+    disallowed = client.get("/health", headers={"Origin": "http://untrusted.example"})
+    assert disallowed.status_code == 200
+    assert "access-control-allow-origin" not in disallowed.headers
+
+
+def test_cors_supports_custom_env_origins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify AEROTWIN_CORS_ORIGINS configures allowed origins on create_app()."""
+    monkeypatch.setenv("AEROTWIN_CORS_ORIGINS", "https://viewer.example.com, http://localhost:4173")
+    custom_client = TestClient(create_app())
+
+    allowed = custom_client.get("/health", headers={"Origin": "https://viewer.example.com"})
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "https://viewer.example.com"
+
+    rejected = custom_client.get("/health", headers={"Origin": "http://localhost:5173"})
+    assert rejected.status_code == 200
+    assert "access-control-allow-origin" not in rejected.headers
