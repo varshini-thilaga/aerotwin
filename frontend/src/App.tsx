@@ -10,6 +10,8 @@ import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
 import SensorReadout from "./components/SensorReadout";
 import TimeSlider from "./components/TimeSlider";
+import { ApiError, createClient } from "./api/client";
+import { API_URL, apiEnabled } from "./api/config";
 import { DEFAULT_CONDITION, buildRunRequest, clampCondition, type OperatingCondition, type RunRequest } from "./api/condition";
 import type { MetricsPayload } from "./metricsTable";
 import { detectAnomalies, firstAnomalyFrame } from "./anomalies";
@@ -32,6 +34,23 @@ export default function App() {
   const [metrics, setMetrics] = useState<MetricsPayload | null>(null);
   const [condition, setCondition] = useState<OperatingCondition>(DEFAULT_CONDITION);
   const [pendingRequest, setPendingRequest] = useState<RunRequest | null>(null);
+  const [runStatus, setRunStatus] = useState<string | null>(null);
+  const client = useMemo(() => (apiEnabled ? createClient(API_URL) : null), []);
+
+  const startRun = async (req: RunRequest) => {
+    setPendingRequest(req);
+    if (!client) {
+      setRunStatus(null);
+      return;
+    }
+    setRunStatus("Sending run request…");
+    try {
+      const r = await client.createRun(req);
+      setRunStatus(`Run ${r.run_id} is ${r.status}.`);
+    } catch (e) {
+      setRunStatus(e instanceof ApiError ? e.message : "Run request failed.");
+    }
+  };
   const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false, hotspots: true });
 
   useEffect(() => {
@@ -183,13 +202,16 @@ export default function App() {
           condition={condition}
           current={current}
           onChange={setCondition}
-          onApply={() => setPendingRequest(buildRunRequest(data.mesh_id, condition))}
+          onApply={() => void startRun(buildRunRequest(data.mesh_id, condition))}
         />
         {pendingRequest && (
           <div className="request">
             <p className="hint">
-              Backend not connected yet. This is the request that would be sent to POST /api/v1/runs:
+              {client
+                ? "Request sent to POST /api/v1/runs:"
+                : "Backend not connected (set VITE_API_URL). This is the request that would be sent to POST /api/v1/runs:"}
             </p>
+            {runStatus && <p className="note">{runStatus}</p>}
             <pre>{JSON.stringify(pendingRequest, null, 2)}</pre>
           </div>
         )}
