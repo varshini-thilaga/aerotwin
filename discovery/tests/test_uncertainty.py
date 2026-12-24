@@ -10,6 +10,7 @@ import pytest
 from scipy.stats import norm
 
 from discovery import (
+    EnsembleUQ,
     ThermalProblemSpec,
     analytical_robin_slab_temperature,
     compute_empirical_confidence_interval,
@@ -230,3 +231,111 @@ def test_uncertainty_validation_errors() -> None:
         predict_ensemble_uncertainty(
             [object()], np.array([0.01]), np.array([0.005]), np.array([1.0]), None, None
         )
+
+
+def test_ensemble_uq_class_methods_synthetic_predictions_and_field() -> None:
+    """Verify EnsembleUQ class computes mean, std, 90% Gaussian/empirical CIs, and calibration."""
+    rng = np.random.default_rng(123)
+    n_members, n_pts = 50, 120
+    ref_T = np.linspace(350.0, 950.0, n_pts, dtype=np.float64)
+    sigma_true = np.linspace(2.0, 10.0, n_pts, dtype=np.float64)
+    synthetic_preds = ref_T[None, :] + rng.normal(
+        0.0, 1.0, size=(n_members, n_pts)
+    ) * sigma_true[None, :]
+    realized_T = ref_T + rng.normal(0.0, 1.0, size=n_pts) * sigma_true
+
+    uq_tool = EnsembleUQ(confidence_level=0.90, ddof=1)
+    mean_K, std_K = uq_tool.compute_mean_and_std(synthetic_preds)
+    np.testing.assert_allclose(mean_K, np.mean(synthetic_preds, axis=0))
+    np.testing.assert_allclose(std_K, np.std(synthetic_preds, axis=0, ddof=1))
+
+    g_ci_from_preds = uq_tool.gaussian_confidence_interval(synthetic_preds)
+    g_ci_from_stats = uq_tool.gaussian_confidence_interval(mean_K, std_K)
+    np.testing.assert_allclose(g_ci_from_preds.lower_K, g_ci_from_stats.lower_K)
+    np.testing.assert_allclose(g_ci_from_preds.upper_K, g_ci_from_stats.upper_K)
+    assert g_ci_from_preds.confidence_level == pytest.approx(0.90)
+    assert g_ci_from_preds.method == "gaussian"
+
+    e_ci = uq_tool.empirical_confidence_interval(synthetic_preds)
+    expected_q = np.quantile(synthetic_preds, [0.05, 0.95], axis=0, method="linear")
+    np.testing.assert_allclose(e_ci.lower_K, expected_q[0])
+    np.testing.assert_allclose(e_ci.upper_K, expected_q[1])
+    assert e_ci.method == "empirical_quantile"
+
+    res = uq_tool.quantify(synthetic_preds)
+    np.testing.assert_allclose(res.mean_K, mean_K)
+    np.testing.assert_allclose(res.std_K, std_K)
+    np.testing.assert_allclose(res.gaussian_ci.lower_K, g_ci_from_preds.lower_K)
+    np.testing.assert_allclose(res.empirical_ci.upper_K, e_ci.upper_K)
+
+    metrics = uq_tool.evaluate(synthetic_preds, realized_T)
+    assert 0.80 <= metrics.gaussian_picp <= 0.98
+    assert 0.80 <= metrics.empirical_picp <= 0.98
+
+    # Model-backed EnsembleUQ.predict and EnsembleUQ.predict_field
+    class _FakeModel:
+        def __init__(self, shift_K: float) -> None:
+            self._shift = shift_K
+
+        def predict(
+            self,
+            xm: np.ndarray,
+            ym: np.ndarray,
+            tm: np.ndarray,
+            conditions: object,
+            material: object,
+            *,
+            return_gradients: bool = True,
+            return_spread: bool = False,
+        ) -> SimpleNamespace:
+            del conditions, material, return_gradients, return_spread
+            vals = 300.0 + 1000.0 * ym + 2.0 * tm + 5.0 * xm + self._shift
+            return SimpleNamespace(temperature_K=vals)
+
+        def predict_field(
+            self,
+            grid: SimpleNamespace,
+            conditions: object,
+            material: object,
+            *,
+            return_gradients: bool = True,
+            return_spread: bool = False,
+        ) -> SimpleNamespace:
+            del conditions, material, return_gradients, return_spread
+            tt, yy, xx = np.meshgrid(grid.t_s, grid.y_m, grid.x_m, indexing="ij")
+            return SimpleNamespace(
+                temperature_K=300.0 + 1000.0 * yy + 2.0 * tt + 5.0 * xx + self._shift
+            )
+
+    models = [_FakeModel(s) for s in (-4.0, -2.0, 0.0, 2.0, 4.0)]
+    model_uq = EnsembleUQ(models, confidence_level=0.90)
+    pt_res = model_uq.predict(
+        np.array([0.005, 0.015]),
+        np.array([0.002, 0.008]),
+        np.array([5.0, 15.0]),
+        conditions=object(),
+        material=object(),
+    )
+    assert pt_res.n_members == 5
+    assert pt_res.mean_K.shape == (2,)
+    np.testing.assert_allclose(pt_res.std_K, np.full(2, math.sqrt(10.0)))
+
+    grid = SimpleNamespace(
+        x_m=np.array([0.0, 0.01, 0.02]),
+        y_m=np.array([0.0, 0.005, 0.01]),
+        t_s=np.array([1.0, 10.0]),
+    )
+    field_res = model_uq.predict_field(grid, conditions=object(), material=object())
+    assert field_res.mean_K.shape == (2, 3, 3)
+    assert field_res.empirical_ci.lower_K.shape == (2, 3, 3)
+    np.testing.assert_allclose(field_res.std_K, np.full((2, 3, 3), math.sqrt(10.0)))
+
+    # Validation checks on EnsembleUQ constructor and model requirement
+    with pytest.raises(ValueError, match="at least 2 models"):
+        EnsembleUQ([models[0]])
+    with pytest.raises(ValueError, match="ddof must be non-negative"):
+        EnsembleUQ(ddof=-1)
+    with pytest.raises(ValueError, match="requires models"):
+        EnsembleUQ().predict(np.array([0.01]), np.array([0.005]), np.array([1.0]), None, None)
+    with pytest.raises(ValueError, match="requires models"):
+        EnsembleUQ().predict_field(grid, None, None)

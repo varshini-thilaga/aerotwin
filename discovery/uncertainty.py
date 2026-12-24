@@ -364,6 +364,7 @@ def predict_ensemble_uncertainty(
     *,
     confidence_level: float = 0.90,
     ddof: int = 1,
+    quantile_method: str = "linear",
 ) -> EnsembleUncertaintyResult:
     """Evaluate a sequence of AeroTwin models/engines and quantify ensemble uncertainty."""
     if len(models) < 2:
@@ -380,4 +381,184 @@ def predict_ensemble_uncertainty(
         )
         for model in models
     ]
-    return quantify_ensemble_uncertainty(preds, confidence_level=confidence_level, ddof=ddof)
+    return quantify_ensemble_uncertainty(
+        preds,
+        confidence_level=confidence_level,
+        ddof=ddof,
+        quantile_method=quantile_method,
+    )
+
+
+class EnsembleUQ:
+    """Ensemble uncertainty quantification helper for AeroTwin predictions.
+
+    Computes ensemble mean, standard deviation, and Gaussian / empirical-quantile
+    confidence intervals (default 90%) from synthetic prediction arrays or AeroTwin
+    model sequences.
+    """
+
+    def __init__(
+        self,
+        models: Sequence[Any] | None = None,
+        *,
+        confidence_level: float = 0.90,
+        ddof: int = 1,
+        quantile_method: str = "linear",
+        delta_T_K: float = 1100.0,
+    ) -> None:
+        self.confidence_level = _validate_confidence_level(confidence_level)
+        if int(ddof) < 0:
+            raise ValueError(f"ddof must be non-negative, got {ddof}")
+        self.ddof = int(ddof)
+        self.quantile_method = str(quantile_method)
+        if float(delta_T_K) <= 0.0 or not math.isfinite(float(delta_T_K)):
+            raise ValueError(f"delta_T_K must be finite and positive, got {delta_T_K}")
+        self.delta_T_K = float(delta_T_K)
+        if models is not None:
+            model_tuple = tuple(models)
+            if len(model_tuple) < 2:
+                raise ValueError(
+                    f"EnsembleUQ requires at least 2 models when provided, got {len(model_tuple)}"
+                )
+            self.models: tuple[Any, ...] | None = model_tuple
+        else:
+            self.models = None
+
+    def compute_mean_and_std(
+        self, predictions: Any
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Calculate ensemble mean and standard deviation across member axis 0."""
+        return compute_ensemble_statistics(predictions, ddof=self.ddof)
+
+    def gaussian_confidence_interval(
+        self,
+        predictions_or_mean: Any,
+        std_K: NDArray[np.float64] | None = None,
+        *,
+        confidence_level: float | None = None,
+    ) -> ConfidenceIntervalResult:
+        """Compute two-sided Gaussian confidence interval from predictions or (mean, std)."""
+        level = (
+            self.confidence_level
+            if confidence_level is None
+            else _validate_confidence_level(confidence_level)
+        )
+        if std_K is None:
+            mean_K, computed_std_K = self.compute_mean_and_std(predictions_or_mean)
+        else:
+            mean_K = np.asarray(predictions_or_mean, dtype=np.float64)
+            computed_std_K = std_K
+        return compute_gaussian_confidence_interval(
+            mean_K, computed_std_K, confidence_level=level
+        )
+
+    def empirical_confidence_interval(
+        self,
+        predictions: Any,
+        *,
+        confidence_level: float | None = None,
+    ) -> ConfidenceIntervalResult:
+        """Compute two-sided empirical quantile confidence interval across members."""
+        level = (
+            self.confidence_level
+            if confidence_level is None
+            else _validate_confidence_level(confidence_level)
+        )
+        return compute_empirical_confidence_interval(
+            predictions, confidence_level=level, quantile_method=self.quantile_method
+        )
+
+    def quantify(
+        self,
+        predictions: Any,
+        *,
+        confidence_level: float | None = None,
+    ) -> EnsembleUncertaintyResult:
+        """Compute ensemble mean, std, and Gaussian + empirical confidence intervals."""
+        level = (
+            self.confidence_level
+            if confidence_level is None
+            else _validate_confidence_level(confidence_level)
+        )
+        return quantify_ensemble_uncertainty(
+            predictions,
+            confidence_level=level,
+            ddof=self.ddof,
+            quantile_method=self.quantile_method,
+        )
+
+    def predict(
+        self,
+        x_m: NDArray[np.float64],
+        y_m: NDArray[np.float64],
+        t_s: NDArray[np.float64],
+        conditions: Any,
+        material: Any,
+        *,
+        confidence_level: float | None = None,
+    ) -> EnsembleUncertaintyResult:
+        """Evaluate configured ensemble models at pointwise coordinates and quantify UQ."""
+        if self.models is None:
+            raise ValueError("EnsembleUQ.predict requires models to be provided at initialization")
+        level = (
+            self.confidence_level
+            if confidence_level is None
+            else _validate_confidence_level(confidence_level)
+        )
+        return predict_ensemble_uncertainty(
+            self.models,
+            x_m,
+            y_m,
+            t_s,
+            conditions,
+            material,
+            confidence_level=level,
+            ddof=self.ddof,
+            quantile_method=self.quantile_method,
+        )
+
+    def predict_field(
+        self,
+        grid: Any,
+        conditions: Any,
+        material: Any,
+        *,
+        confidence_level: float | None = None,
+    ) -> EnsembleUncertaintyResult:
+        """Evaluate configured ensemble models on a FieldGridSpec and quantify field UQ."""
+        if self.models is None:
+            raise ValueError(
+                "EnsembleUQ.predict_field requires models to be provided at initialization"
+            )
+        level = (
+            self.confidence_level
+            if confidence_level is None
+            else _validate_confidence_level(confidence_level)
+        )
+        fields = [
+            model.predict_field(
+                grid,
+                conditions,
+                material,
+                return_gradients=False,
+                return_spread=False,
+            )
+            for model in self.models
+        ]
+        return self.quantify(fields, confidence_level=level)
+
+    def evaluate(
+        self,
+        predictions: Any,
+        reference_temperature_K: Any,
+        *,
+        confidence_level: float | None = None,
+    ) -> UncertaintyCalibrationMetrics:
+        """Quantify ensemble predictions and evaluate calibration against reference data."""
+        uq = self.quantify(predictions, confidence_level=confidence_level)
+        return evaluate_uncertainty_calibration(
+            uq,
+            reference_temperature_K,
+            delta_T_K=self.delta_T_K,
+            predictions=predictions,
+        )
