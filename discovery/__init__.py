@@ -34,6 +34,7 @@ from discovery.inverse import (
 from discovery.uncertainty import (
     ConfidenceIntervalResult,
     EnsembleUncertaintyResult,
+    EnsembleUQ,
     UncertaintyCalibrationMetrics,
     compute_empirical_confidence_interval,
     compute_ensemble_statistics,
@@ -49,6 +50,7 @@ __all__ = [
     "PARAM_UNITS",
     "ConfidenceIntervalResult",
     "EnsembleUncertaintyResult",
+    "EnsembleUQ",
     "FisherIdentifiabilityResult",
     "ForwardModelFn",
     "InverseEstimationConfig",
