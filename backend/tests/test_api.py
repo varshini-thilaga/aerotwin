@@ -19,6 +19,9 @@ from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
     PointPredictionResponse,
+    PredictionRunDeleteResponse,
+    PredictionRunListResponse,
+    PredictionRunSummaryResponse,
     ReliabilityAssessmentResponse,
     SensorBatchDeleteResponse,
     SensorBatchListResponse,
@@ -90,6 +93,10 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/api/v1/sensors/batches/{batch_id}" in spec["paths"]
     assert "get" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
     assert "delete" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
+    assert "/api/v1/runs" in spec["paths"]
+    assert "/api/v1/runs/{run_id}" in spec["paths"]
+    assert "get" in spec["paths"]["/api/v1/runs/{run_id}"]
+    assert "delete" in spec["paths"]["/api/v1/runs/{run_id}"]
 
 
 def test_predict_field_matches_dummy_engine() -> None:
@@ -296,6 +303,7 @@ def test_predict_field_response_round_trips_through_schema_and_serializer(tmp_pa
 def test_error_handlers_for_configuration_and_schema_errors() -> None:
     """Verify ConfigurationError (500) and SchemaVersionError (400) map to ErrorResponse."""
     isolated_app = create_app()
+    isolated_app.dependency_overrides[get_db_session] = app.dependency_overrides[get_db_session]
 
     def _raise_config_error() -> ScientificRuntime:
         raise ConfigurationError("Broken thermal configuration")
@@ -869,3 +877,98 @@ def test_assess_reliability_rejects_invalid_requests() -> None:
         res = client.post("/api/v1/reliability/assess", json=bad)
         assert res.status_code == 422
         assert ErrorResponse.model_validate(res.json()).error_type == "RequestValidationError"
+
+
+def test_prediction_run_persistence_list_filter_get_and_delete() -> None:
+    """Verify persist=True saves field/pointwise runs and /api/v1/runs supports CRUD."""
+    unpersisted = client.post(
+        "/api/v1/predict",
+        json={"x_m": [0.005], "y_m": [0.002], "t_s": [5.0]},
+    )
+    assert unpersisted.status_code == 200
+    assert "run_id" not in unpersisted.json()
+
+    field_res = client.post(
+        "/api/v1/predict/field",
+        json={
+            "x_m": [0.0, 0.01, 0.02],
+            "y_m": [0.0, 0.005, 0.01],
+            "t_s": [0.0, 10.0, 20.0],
+            "persist": True,
+            "label": "  nominal_grid  ",
+        },
+    )
+    assert field_res.status_code == 200
+    field_body = FieldPredictionResponse.model_validate(field_res.json())
+    assert field_body.run_id is not None
+
+    point_res = client.post(
+        "/api/v1/predict",
+        json={
+            "x_m": [0.005, 0.015],
+            "y_m": [0.002, 0.008],
+            "t_s": [4.0, 12.0],
+            "persist": True,
+            "label": "probe_pair",
+            "material": {"k_W_per_mK": 24.0, "rho_kg_per_m3": 8100.0, "cp_J_per_kgK": 510.0},
+        },
+    )
+    assert point_res.status_code == 200
+    point_body = PointPredictionResponse.model_validate(point_res.json())
+    assert point_body.run_id is not None
+
+    list_all = PredictionRunListResponse.model_validate(client.get("/api/v1/runs").json())
+    assert [run.run_id for run in list_all.runs] == [point_body.run_id, field_body.run_id]
+
+    only_field = PredictionRunListResponse.model_validate(
+        client.get("/api/v1/runs", params={"run_type": "field"}).json()
+    )
+    assert [run.run_id for run in only_field.runs] == [field_body.run_id]
+    assert only_field.runs[0].label == "nominal_grid"
+    assert only_field.runs[0].point_count == 27
+
+    paged = PredictionRunListResponse.model_validate(
+        client.get("/api/v1/runs", params={"limit": 1, "offset": 1}).json()
+    )
+    assert [run.run_id for run in paged.runs] == [field_body.run_id]
+
+    detail_res = client.get(f"/api/v1/runs/{point_body.run_id}")
+    assert detail_res.status_code == 200
+    detail = PredictionRunSummaryResponse.model_validate(detail_res.json())
+    assert detail.run_type == "pointwise"
+    assert detail.label == "probe_pair"
+    assert detail.point_count == 2
+    assert detail.material.k_W_per_mK == pytest.approx(24.0)
+    assert detail.units["max_temperature_K"] == UNITS["temperature"]
+
+    del_res = client.delete(f"/api/v1/runs/{field_body.run_id}")
+    assert del_res.status_code == 200
+    del_body = PredictionRunDeleteResponse.model_validate(del_res.json())
+    assert del_body.deleted is True
+    assert del_body.run_id == field_body.run_id
+
+    missing_get = client.get(f"/api/v1/runs/{field_body.run_id}")
+    assert missing_get.status_code == 404
+    assert ErrorResponse.model_validate(missing_get.json()).error_type == "NotFoundError"
+
+    missing_del = client.delete(f"/api/v1/runs/{field_body.run_id}")
+    assert missing_del.status_code == 404
+    assert ErrorResponse.model_validate(missing_del.json()).error_type == "NotFoundError"
+
+
+@pytest.mark.parametrize(
+    "query_params",
+    [
+        {"limit": 0},
+        {"limit": 201},
+        {"offset": -1},
+        {"run_type": "unknown"},
+    ],
+)
+def test_prediction_runs_rejects_invalid_query_params(
+    query_params: dict[str, int | str],
+) -> None:
+    """Verify invalid pagination or run_type query parameters return HTTP 422."""
+    response = client.get("/api/v1/runs", params=query_params)
+    assert response.status_code == 422
+    assert ErrorResponse.model_validate(response.json()).error_type == "RequestValidationError"

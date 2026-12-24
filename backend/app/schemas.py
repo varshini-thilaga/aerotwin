@@ -127,6 +127,15 @@ class FieldPredictionRequest(_StructuredGridAxesMixin):
         default=None,
         description="Optional SI material property overrides; uses default config when omitted",
     )
+    persist: bool = Field(
+        default=False,
+        description="Persist run metadata and SI temperature summary to SQLite",
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional human-readable label for a persisted prediction run",
+    )
 
 
 class FieldAxesResponse(BaseModel):
@@ -182,6 +191,7 @@ class FieldPredictionResponse(BaseModel):
     fields: FieldDataResponse
     units: dict[str, str]
     metadata: ModelMetadataResponse
+    run_id: int | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -240,6 +250,15 @@ class PointPredictionRequest(_PointCoordinateVectorsMixin):
         default=None,
         description="Optional SI material property overrides; uses default config when omitted",
     )
+    persist: bool = Field(
+        default=False,
+        description="Persist run metadata and SI temperature summary to SQLite",
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional human-readable label for a persisted prediction run",
+    )
 
 
 class PointPredictionResponse(BaseModel):
@@ -256,6 +275,7 @@ class PointPredictionResponse(BaseModel):
     ensemble_spread_K: list[float] | None = None
     units: dict[str, str]
     metadata: ModelMetadataResponse
+    run_id: int | None = None
 
 
 class SensorObservationRecord(BaseModel):
@@ -605,3 +625,53 @@ class ReliabilityAssessmentResponse(BaseModel):
     diagnostics: dict[str, Any]
     units: dict[str, str]
     metadata: ModelMetadataResponse
+
+
+class MaterialSummaryResponse(BaseModel):
+    """Serialized SI material properties stored with a prediction run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    k_W_per_mK: float
+    rho_kg_per_m3: float
+    cp_J_per_kgK: float
+
+
+class PredictionRunSummaryResponse(BaseModel):
+    """Persisted prediction run metadata and SI temperature summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: int
+    run_type: Literal["field", "pointwise"]
+    label: str | None = None
+    case_name: str
+    model_name: str
+    model_version: str
+    is_dummy: bool
+    material: MaterialSummaryResponse
+    h_scale: float
+    point_count: int
+    min_temperature_K: float
+    max_temperature_K: float
+    units: dict[str, str]
+    created_at: str
+
+
+class PredictionRunListResponse(BaseModel):
+    """Paginated list of persisted thermal prediction runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    runs: list[PredictionRunSummaryResponse]
+
+
+class PredictionRunDeleteResponse(BaseModel):
+    """Confirmation payload after deleting a persisted prediction run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    deleted: bool
+    run_id: int

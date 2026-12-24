@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Annotated
+from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, Query, Request
@@ -12,6 +12,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from backend.app.dependencies import ScientificRuntime, get_db_session, get_scientific_runtime
+from backend.app.run_repository import (
+    delete_prediction_run,
+    get_prediction_run,
+    list_prediction_runs,
+    run_record_to_dict,
+    save_prediction_run,
+)
 from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionRequest,
@@ -20,6 +27,9 @@ from backend.app.schemas import (
     MaterialPropertiesRequest,
     PointPredictionRequest,
     PointPredictionResponse,
+    PredictionRunDeleteResponse,
+    PredictionRunListResponse,
+    PredictionRunSummaryResponse,
     ReliabilityAssessmentRequest,
     ReliabilityAssessmentResponse,
     SensorBatchDeleteResponse,
@@ -95,12 +105,12 @@ def _resolve_material(
     )
 
 
-def _batch_not_found_response(batch_id: int) -> JSONResponse:
-    """Return a standardized 404 ErrorResponse when a sensor batch ID does not exist."""
+def _not_found_response(resource_name: str, item_id: int) -> JSONResponse:
+    """Return a standardized 404 ErrorResponse when a persisted resource ID does not exist."""
     return JSONResponse(
         status_code=404,
         content=ErrorResponse(
-            detail=f"Sensor batch {batch_id} not found",
+            detail=f"{resource_name} {item_id} not found",
             error_type="NotFoundError",
         ).model_dump(),
     )
@@ -194,6 +204,7 @@ def create_app() -> FastAPI:
     def predict_pointwise(
         payload: PointPredictionRequest,
         runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object]:
         """Predict temperature and optional gradients/spread at pointwise SI coordinates."""
         material = _resolve_material(payload.material, runtime.material)
@@ -221,6 +232,11 @@ def create_app() -> FastAPI:
             response["dT_dt_K_per_s"] = result.dT_dt_K_per_s.tolist()
         if result.ensemble_spread_K is not None:
             response["ensemble_spread_K"] = result.ensemble_spread_K.tolist()
+        if payload.persist:
+            record = save_prediction_run(
+                db, result, runtime.conditions, material, label=payload.label
+            )
+            response["run_id"] = record.id
         return response
 
     @application.post(
@@ -237,6 +253,7 @@ def create_app() -> FastAPI:
     def predict_field(
         payload: FieldPredictionRequest,
         runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object]:
         """Predict temperature field over a structured (Nt, Ny, Nx) SI grid."""
         grid = FieldGridSpec(
@@ -253,7 +270,13 @@ def create_app() -> FastAPI:
             return_gradients=payload.return_gradients,
             return_spread=payload.return_spread,
         )
-        return export_temperature_field_dict(field)
+        response = export_temperature_field_dict(field)
+        if payload.persist:
+            record = save_prediction_run(
+                db, field, runtime.conditions, material, label=payload.label
+            )
+            response["run_id"] = record.id
+        return response
 
     @application.post(
         "/api/v1/analyze/thermal",
@@ -462,7 +485,7 @@ def create_app() -> FastAPI:
         """Retrieve a persisted sensor observation batch and its SI observations by ID."""
         record = get_sensor_batch_record(db, batch_id)
         if record is None:
-            return _batch_not_found_response(batch_id)
+            return _not_found_response("Sensor batch", batch_id)
         return batch_record_to_detail_dict(record, runtime.conditions)
 
     @application.delete(
@@ -481,11 +504,72 @@ def create_app() -> FastAPI:
     ) -> dict[str, object] | JSONResponse:
         """Delete a persisted sensor observation batch and its child rows by ID."""
         if not delete_sensor_batch_record(db, batch_id):
-            return _batch_not_found_response(batch_id)
+            return _not_found_response("Sensor batch", batch_id)
         return {
             "schema_version": INTERFACE_SCHEMA_VERSION,
             "deleted": True,
             "batch_id": batch_id,
+        }
+
+    @application.get(
+        "/api/v1/runs",
+        response_model=PredictionRunListResponse,
+        tags=["runs"],
+    )
+    def list_runs(
+        db: Annotated[Session, Depends(get_db_session)],
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        run_type: Annotated[Literal["field", "pointwise"] | None, Query()] = None,
+    ) -> dict[str, object]:
+        """List persisted thermal prediction runs ordered from newest to oldest."""
+        records = list_prediction_runs(db, limit=limit, offset=offset, run_type=run_type)
+        return {
+            "schema_version": INTERFACE_SCHEMA_VERSION,
+            "runs": [run_record_to_dict(record) for record in records],
+        }
+
+    @application.get(
+        "/api/v1/runs/{run_id}",
+        response_model=PredictionRunSummaryResponse,
+        responses={
+            404: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["runs"],
+    )
+    def get_run(
+        run_id: int,
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> dict[str, object] | JSONResponse:
+        """Retrieve a persisted thermal prediction run summary by ID."""
+        record = get_prediction_run(db, run_id)
+        if record is None:
+            return _not_found_response("Prediction run", run_id)
+        return run_record_to_dict(record)
+
+    @application.delete(
+        "/api/v1/runs/{run_id}",
+        response_model=PredictionRunDeleteResponse,
+        responses={
+            404: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["runs"],
+    )
+    def delete_run(
+        run_id: int,
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> dict[str, object] | JSONResponse:
+        """Delete a persisted thermal prediction run by ID."""
+        if not delete_prediction_run(db, run_id):
+            return _not_found_response("Prediction run", run_id)
+        return {
+            "schema_version": INTERFACE_SCHEMA_VERSION,
+            "deleted": True,
+            "run_id": run_id,
         }
 
     return application
