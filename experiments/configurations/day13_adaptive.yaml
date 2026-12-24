@@ -1,0 +1,36 @@
+# Day 13 Fair Comparison: Uniform PINN vs Adaptive PINN (Residual Sampling + GradNorm + Curriculum)
+seed: 42
+device: "auto"
+
+budget:
+  n_interior: 1024
+  n_boundary_outer: 128
+  n_boundary_cooling: 128
+  total_epochs: 300
+  learning_rate: 0.001
+
+model:
+  hidden_layers: 6
+  hidden_width: 96
+  activation: "silu"
+  use_condition_inputs: true
+  hard_ic: true
+
+adaptive:
+  pool_multiplier: 20
+  top_fraction: 0.5
+  resample_interval: 50
+  gradnorm_ema_decay: 0.9
+  gradnorm_interval: 20
+  curriculum:
+    - t_max_fraction: 0.35
+      epochs: 75
+    - t_max_fraction: 0.70
+      epochs: 75
+    - t_max_fraction: 1.00
+      epochs: 150
+
+reference_paths:
+  nominal_reference: "reference/reference_blade_fixture_nominal_v1.npz"
+  nominal_sensors: "reference/sensors_nominal_n16_std2_v1.npz"
+  nominal_splits: "reference/splits_nominal_v1.json"

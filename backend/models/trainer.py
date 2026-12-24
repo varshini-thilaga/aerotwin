@@ -21,12 +21,19 @@ from backend.models.baseline_nn import (
     resolve_device,
     set_global_seed,
 )
-from backend.models.losses import LossWeights, compute_1d_pinn_loss, compute_2d_pinn_loss
+from backend.models.losses import (
+    GradNormBalancer,
+    LossWeights,
+    compute_1d_pinn_loss,
+    compute_2d_pinn_loss,
+    compute_2d_pinn_loss_components,
+)
 from backend.models.pinn import (
     ThermalPINN1D,
     ThermalPINN2D,
     extract_boundary_geometry,
 )
+from backend.models.sampling import CollocationBatch, ResidualAdaptiveSampler, UniformSampler
 from backend.numerical.mesh_utils import BladeMeshData
 from backend.physics.nondim import Nondimensionalizer
 from backend.physics.types import MaterialProperties, ReferenceScales, ThermalConditions
@@ -532,6 +539,340 @@ def train_2d_pinn(
             best_val = val_loss
             best_epoch = epoch
             best_state = copy.deepcopy(model.state_dict())
+
+    train_time = time.perf_counter() - t0
+    if best_state is not None:
+        model.load_state_dict(best_state)
+
+    saved_path: Path | None = None
+    if checkpoint_path is not None:
+        saved_path = model.save_checkpoint(
+            checkpoint_path,
+            scales=nondim.scales,
+            history=history,
+            metadata={
+                "best_epoch": best_epoch,
+                "best_val_loss": best_val,
+                "train_time_s": train_time,
+            },
+        )
+
+    return TrainingResult(
+        history=history,
+        best_val_loss=best_val,
+        best_epoch=best_epoch,
+        train_time_s=train_time,
+        checkpoint_path=saved_path,
+        device=str(dev),
+    )
+
+
+@dataclass(frozen=True)
+class TimeCurriculumStage:
+    """One stage of progressive time-domain curriculum training."""
+
+    t_max_fraction: float
+    epochs: int
+
+    def __post_init__(self) -> None:
+        if not (0.0 < self.t_max_fraction <= 1.0):
+            raise ValidationError("t_max_fraction must lie in (0, 1]")
+        if self.epochs < 1:
+            raise ValidationError("epochs must be >= 1")
+
+
+def _batch_to_tensors(
+    batch: CollocationBatch,
+    nondim: Nondimensionalizer,
+    conditions: ThermalConditions,
+    *,
+    use_condition_inputs: bool,
+    dtype: torch.dtype,
+    dev: torch.device,
+) -> dict[str, torch.Tensor | None]:
+    def _prep_coords(
+        xm: NDArray[np.float64], ym: NDArray[np.float64], ts: NDArray[np.float64]
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+        if len(xm) == 0:
+            return None, None, None, None
+        xs, ys, tst = nondim.coords_to_dimless(xm, ym, ts)
+        c = (
+            encode_condition_vector(
+                conditions,
+                len(xs),
+                dtype=dtype,
+                device=dev,
+                T_ref_K=nondim.T_ref,
+                delta_T_K=nondim.delta_T,
+                t_ref_s=conditions.domain.t_max_s,
+            )
+            if use_condition_inputs
+            else None
+        )
+        return (
+            torch.tensor(xs[:, None], dtype=dtype, device=dev, requires_grad=True),
+            torch.tensor(ys[:, None], dtype=dtype, device=dev, requires_grad=True),
+            torch.tensor(tst[:, None], dtype=dtype, device=dev, requires_grad=True),
+            c,
+        )
+
+    xp, yp, tp, cp = _prep_coords(batch.x_phys_m, batch.y_phys_m, batch.t_phys_s)
+    xo, yo, to, co = _prep_coords(batch.x_outer_m, batch.y_outer_m, batch.t_outer_s)
+    xc, yc, tc, cc = _prep_coords(batch.x_cool_m, batch.y_cool_m, batch.t_cool_s)
+    return {
+        "x_p": xp,
+        "y_p": yp,
+        "t_p": tp,
+        "c_p": cp,
+        "x_o": xo,
+        "y_o": yo,
+        "t_o": to,
+        "c_o": co,
+        "nx_o": torch.tensor(batch.nx_outer[:, None], dtype=dtype, device=dev)
+        if len(batch.nx_outer) > 0
+        else None,
+        "ny_o": torch.tensor(batch.ny_outer[:, None], dtype=dtype, device=dev)
+        if len(batch.ny_outer) > 0
+        else None,
+        "x_c": xc,
+        "y_c": yc,
+        "t_c": tc,
+        "c_c": cc,
+        "nx_c": torch.tensor(batch.nx_cool[:, None], dtype=dtype, device=dev)
+        if len(batch.nx_cool) > 0
+        else None,
+        "ny_c": torch.tensor(batch.ny_cool[:, None], dtype=dtype, device=dev)
+        if len(batch.ny_cool) > 0
+        else None,
+    }
+
+
+def train_2d_pinn_adaptive(
+    model: ThermalPINN2D,
+    sampler: UniformSampler | ResidualAdaptiveSampler,
+    material: MaterialProperties,
+    conditions: ThermalConditions,
+    nondim: Nondimensionalizer,
+    *,
+    curriculum: tuple[TimeCurriculumStage, ...] | None = None,
+    total_epochs: int = 300,
+    resample_interval: int = 50,
+    learning_rate: float = 1e-3,
+    fixed_weights: LossWeights | None = None,
+    gradnorm_balancer: GradNormBalancer | None = None,
+    gradnorm_interval: int = 20,
+    early_stopping_patience: int | None = None,
+    x_data_m: NDArray[np.float64] | None = None,
+    y_data_m: NDArray[np.float64] | None = None,
+    t_data_s: NDArray[np.float64] | None = None,
+    T_data_K: NDArray[np.float64] | None = None,
+    x_val_m: NDArray[np.float64] | None = None,
+    y_val_m: NDArray[np.float64] | None = None,
+    t_val_s: NDArray[np.float64] | None = None,
+    T_val_K: NDArray[np.float64] | None = None,
+    checkpoint_path: str | Path | None = None,
+    seed: int = 42,
+    device: str | torch.device | None = None,
+) -> TrainingResult:
+    """Train 2D PINN with uniform or residual-adaptive sampling, GradNorm, and time curriculum."""
+    set_global_seed(seed)
+    dev = resolve_device(device)
+    model = model.to(dev)
+    dtype = next(model.parameters()).dtype
+    w_fixed = fixed_weights or LossWeights()
+
+    stages = curriculum or (TimeCurriculumStage(t_max_fraction=1.0, epochs=total_epochs),)
+    t_full = float(conditions.domain.t_max_s)
+
+    def _prep_obs(
+        xm: NDArray[np.float64] | None,
+        ym: NDArray[np.float64] | None,
+        ts: NDArray[np.float64] | None,
+        TK: NDArray[np.float64] | None,
+    ) -> tuple[
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor | None,
+    ]:
+        if xm is None or ym is None or ts is None or TK is None or len(xm) == 0:
+            return None, None, None, None, None
+        xs, ys, tst = nondim.coords_to_dimless(xm, ym, ts)
+        ths = nondim.temp_to_dimless(TK)
+        cvec = (
+            encode_condition_vector(
+                conditions,
+                len(xs),
+                dtype=dtype,
+                device=dev,
+                T_ref_K=nondim.T_ref,
+                delta_T_K=nondim.delta_T,
+                t_ref_s=t_full,
+            )
+            if model.config.use_condition_inputs
+            else None
+        )
+        return (
+            torch.tensor(xs[:, None], dtype=dtype, device=dev),
+            torch.tensor(ys[:, None], dtype=dtype, device=dev),
+            torch.tensor(tst[:, None], dtype=dtype, device=dev),
+            torch.tensor(ths[:, None], dtype=dtype, device=dev),
+            cvec,
+        )
+
+    xv, yv, tv, thv, cv = _prep_obs(x_val_m, y_val_m, t_val_s, T_val_K)
+
+    history: dict[str, list[float]] = {
+        "total_loss": [],
+        "data_loss": [],
+        "phys_loss": [],
+        "bc_loss": [],
+        "bc_outer_loss": [],
+        "bc_cooling_loss": [],
+        "val_loss": [],
+        "w_data": [],
+        "w_phys": [],
+        "w_bc": [],
+        "stage_t_max_s": [],
+    }
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    best_val = float("inf")
+    best_epoch = 0
+    best_state: dict[str, Any] | None = None
+    global_epoch = 0
+
+    t0 = time.perf_counter()
+    for stage_idx, stage in enumerate(stages):
+        stage_t_max = t_full * float(stage.t_max_fraction)
+        is_final_stage = stage_idx == len(stages) - 1
+        no_improve = 0
+
+        # Filter supervised sensor data to current curriculum window [0, stage_t_max]
+        if (
+            t_data_s is not None
+            and x_data_m is not None
+            and y_data_m is not None
+            and T_data_K is not None
+        ):
+            mask = t_data_s <= stage_t_max + 1e-12
+            xd, yd, td, thd, cd = _prep_obs(
+                x_data_m[mask], y_data_m[mask], t_data_s[mask], T_data_K[mask]
+            )
+        else:
+            xd = yd = td = thd = cd = None
+
+        if isinstance(sampler, ResidualAdaptiveSampler):
+            batch = sampler.initialize(t_min_s=0.0, t_max_s=stage_t_max)
+        else:
+            batch = sampler.sample(t_min_s=0.0, t_max_s=stage_t_max)
+
+        bt = _batch_to_tensors(
+            batch,
+            nondim,
+            conditions,
+            use_condition_inputs=model.config.use_condition_inputs,
+            dtype=dtype,
+            dev=dev,
+        )
+
+        for local_ep in range(1, stage.epochs + 1):
+            global_epoch += 1
+
+            if local_ep > 1 and resample_interval > 0 and (local_ep - 1) % resample_interval == 0:
+                if isinstance(sampler, ResidualAdaptiveSampler):
+                    batch, _ = sampler.update_from_pde_residual(
+                        model, material, conditions, nondim, t_min_s=0.0, t_max_s=stage_t_max
+                    )
+                else:
+                    batch = sampler.sample(t_min_s=0.0, t_max_s=stage_t_max)
+                bt = _batch_to_tensors(
+                    batch,
+                    nondim,
+                    conditions,
+                    use_condition_inputs=model.config.use_condition_inputs,
+                    dtype=dtype,
+                    dev=dev,
+                )
+
+            model.train()
+            optimizer.zero_grad()
+            terms = compute_2d_pinn_loss_components(
+                model,
+                material=material,
+                conditions=conditions,
+                nondim=nondim,
+                x_phys_star=bt["x_p"],  # type: ignore[arg-type]
+                y_phys_star=bt["y_p"],  # type: ignore[arg-type]
+                t_phys_star=bt["t_p"],  # type: ignore[arg-type]
+                cond_phys=bt["c_p"],
+                x_outer_star=bt["x_o"],
+                y_outer_star=bt["y_o"],
+                t_outer_star=bt["t_o"],
+                nx_outer=bt["nx_o"],
+                ny_outer=bt["ny_o"],
+                cond_outer=bt["c_o"],
+                x_cool_star=bt["x_c"],
+                y_cool_star=bt["y_c"],
+                t_cool_star=bt["t_c"],
+                nx_cool=bt["nx_c"],
+                ny_cool=bt["ny_c"],
+                cond_cool=bt["c_c"],
+                x_data_star=xd,
+                y_data_star=yd,
+                t_data_star=td,
+                theta_data=thd,
+                cond_data=cd,
+            )
+
+            if gradnorm_balancer is not None:
+                if local_ep == 1 or (
+                    gradnorm_interval > 0 and (local_ep - 1) % gradnorm_interval == 0
+                ):
+                    gradnorm_balancer.update(terms, model.parameters())
+                w_cur = gradnorm_balancer.to_loss_weights(lambda_ic=0.0)
+            else:
+                w_cur = w_fixed
+
+            total_loss = (
+                w_cur.lambda_data * terms["data"]
+                + w_cur.lambda_phys * terms["phys"]
+                + w_cur.lambda_bc * terms["bc"]
+            )
+            total_loss.backward()
+            optimizer.step()
+
+            val_loss = float(total_loss.detach().item())
+            if xv is not None and yv is not None and tv is not None and thv is not None:
+                model.eval()
+                with torch.no_grad():
+                    val_loss = float(torch.mean((model(xv, yv, tv, cond_vec=cv) - thv) ** 2).item())
+
+            history["total_loss"].append(float(total_loss.detach().item()))
+            history["data_loss"].append(float(terms["data"].detach().item()))
+            history["phys_loss"].append(float(terms["phys"].detach().item()))
+            history["bc_loss"].append(float(terms["bc"].detach().item()))
+            history["bc_outer_loss"].append(float(terms["bc_outer"].detach().item()))
+            history["bc_cooling_loss"].append(float(terms["bc_cooling"].detach().item()))
+            history["val_loss"].append(val_loss)
+            history["w_data"].append(float(w_cur.lambda_data))
+            history["w_phys"].append(float(w_cur.lambda_phys))
+            history["w_bc"].append(float(w_cur.lambda_bc))
+            history["stage_t_max_s"].append(stage_t_max)
+
+            if is_final_stage:
+                if val_loss < best_val:
+                    best_val = val_loss
+                    best_epoch = global_epoch
+                    best_state = copy.deepcopy(model.state_dict())
+                    no_improve = 0
+                else:
+                    no_improve += 1
+                    if (
+                        early_stopping_patience is not None
+                        and no_improve >= early_stopping_patience
+                    ):
+                        break
 
     train_time = time.perf_counter() - t0
     if best_state is not None:

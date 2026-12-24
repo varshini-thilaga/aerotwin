@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
 import torch
+from torch import nn
 
 from backend.inference.errors import ValidationError
 from backend.models.pinn import ThermalPINN1D, ThermalPINN2D
@@ -268,3 +270,210 @@ def compute_2d_pinn_loss(
         ic_loss=float(l_ic.detach().item()),
     )
     return total, breakdown
+
+
+def compute_2d_pinn_loss_components(
+    model: ThermalPINN2D,
+    *,
+    material: MaterialProperties,
+    conditions: ThermalConditions,
+    nondim: Nondimensionalizer,
+    x_phys_star: torch.Tensor,
+    y_phys_star: torch.Tensor,
+    t_phys_star: torch.Tensor,
+    cond_phys: torch.Tensor | None = None,
+    x_outer_star: torch.Tensor | None = None,
+    y_outer_star: torch.Tensor | None = None,
+    t_outer_star: torch.Tensor | None = None,
+    nx_outer: torch.Tensor | None = None,
+    ny_outer: torch.Tensor | None = None,
+    cond_outer: torch.Tensor | None = None,
+    x_cool_star: torch.Tensor | None = None,
+    y_cool_star: torch.Tensor | None = None,
+    t_cool_star: torch.Tensor | None = None,
+    nx_cool: torch.Tensor | None = None,
+    ny_cool: torch.Tensor | None = None,
+    cond_cool: torch.Tensor | None = None,
+    x_data_star: torch.Tensor | None = None,
+    y_data_star: torch.Tensor | None = None,
+    t_data_star: torch.Tensor | None = None,
+    theta_data: torch.Tensor | None = None,
+    cond_data: torch.Tensor | None = None,
+) -> dict[str, torch.Tensor]:
+    """Return raw differentiable tensor loss terms {'data', 'phys', 'bc', ...}."""
+    _, _, _, dtheta_dt, d2theta_dx2, d2theta_dy2 = model.forward_with_derivatives(
+        x_phys_star,
+        y_phys_star,
+        t_phys_star,
+        cond_vec=cond_phys,
+    )
+    alpha_star = diffusivity_ratio(material.alpha_m2_per_s, nondim.scales.alpha_ref_m2_per_s)
+    Q_star = dimensionless_source(
+        float(conditions.nominal_heat_source_W_per_m3),
+        nondim.t_c,
+        material.rho_kg_per_m3,
+        material.cp_J_per_kgK,
+        nondim.delta_T,
+    )
+    r_pde = dtheta_dt - alpha_star * (d2theta_dx2 + d2theta_dy2) - Q_star
+    l_phys = torch.mean(r_pde * r_pde)
+
+    bc_terms: list[torch.Tensor] = []
+    if (
+        x_outer_star is not None
+        and y_outer_star is not None
+        and t_outer_star is not None
+        and nx_outer is not None
+        and ny_outer is not None
+    ):
+        theta_out = model(x_outer_star, y_outer_star, t_outer_star, cond_vec=cond_outer)
+        r_outer = HeatTransferEquations.dimensionless_outer_robin_residual(
+            theta_out,
+            x_outer_star,
+            y_outer_star,
+            t_outer_star,
+            nx_outer,
+            ny_outer,
+            material,
+            conditions,
+            nondim,
+        )
+        l_bc_outer = torch.mean(r_outer * r_outer)
+        bc_terms.append(l_bc_outer)
+    else:
+        l_bc_outer = torch.zeros_like(l_phys)
+
+    if (
+        x_cool_star is not None
+        and y_cool_star is not None
+        and t_cool_star is not None
+        and nx_cool is not None
+        and ny_cool is not None
+    ):
+        theta_cool = model(x_cool_star, y_cool_star, t_cool_star, cond_vec=cond_cool)
+        r_cool = HeatTransferEquations.dimensionless_cooling_robin_residual(
+            theta_cool,
+            x_cool_star,
+            y_cool_star,
+            nx_cool,
+            ny_cool,
+            material,
+            conditions,
+            nondim,
+        )
+        l_bc_cool = torch.mean(r_cool * r_cool)
+        bc_terms.append(l_bc_cool)
+    else:
+        l_bc_cool = torch.zeros_like(l_phys)
+
+    l_bc = torch.stack(bc_terms).mean() if bc_terms else torch.zeros_like(l_phys)
+
+    if (
+        x_data_star is not None
+        and y_data_star is not None
+        and t_data_star is not None
+        and theta_data is not None
+    ):
+        theta_pred = model(x_data_star, y_data_star, t_data_star, cond_vec=cond_data)
+        l_data = torch.mean((theta_pred - theta_data) ** 2)
+    else:
+        l_data = torch.zeros_like(l_phys)
+
+    return {
+        "data": l_data,
+        "phys": l_phys,
+        "bc": l_bc,
+        "bc_outer": l_bc_outer,
+        "bc_cooling": l_bc_cool,
+    }
+
+
+class GradNormBalancer:
+    """Smoothed, bounded gradient-norm loss balancer for PINN training."""
+
+    def __init__(
+        self,
+        initial_weights: dict[str, float] | None = None,
+        *,
+        ema_decay: float = 0.9,
+        min_weight: float = 0.05,
+        max_weight: float = 20.0,
+        eps: float = 1e-8,
+    ) -> None:
+        if not (0.0 <= ema_decay < 1.0):
+            raise ValidationError("ema_decay must lie in [0, 1)")
+        if min_weight <= 0.0 or max_weight < min_weight:
+            raise ValidationError("min_weight must be > 0 and <= max_weight")
+        defaults = {"data": 1.0, "phys": 1.0, "bc": 1.0}
+        if initial_weights is not None:
+            for k, v in initial_weights.items():
+                if v <= 0.0 or not torch.isfinite(torch.tensor(v)):
+                    raise ValidationError(f"Initial weight for {k!r} must be positive and finite")
+                defaults[k] = float(v)
+        self.weights: dict[str, float] = defaults
+        self.ema_decay = float(ema_decay)
+        self.min_weight = float(min_weight)
+        self.max_weight = float(max_weight)
+        self.eps = float(eps)
+        self._normalize()
+
+    def _normalize(self) -> None:
+        """Clamp weights to [min_weight, max_weight] and normalize mean weight to 1.0."""
+        keys = list(self.weights.keys())
+        mean_w = sum(self.weights.values()) / max(len(keys), 1)
+        if mean_w > 0.0:
+            for k in keys:
+                self.weights[k] = max(
+                    self.min_weight, min(self.max_weight, self.weights[k] / mean_w)
+                )
+
+    def update(
+        self,
+        loss_terms: dict[str, torch.Tensor],
+        parameters: Iterable[nn.Parameter],
+    ) -> dict[str, float]:
+        """Update weights using inverse gradient norms G_i = ||grad_theta L_i||_2."""
+        params = [p for p in parameters if p.requires_grad]
+        if not params:
+            return dict(self.weights)
+
+        grad_norms: dict[str, float] = {}
+        for name in ("data", "phys", "bc"):
+            term = loss_terms.get(name)
+            if term is None or not term.requires_grad:
+                continue
+            grads = torch.autograd.grad(
+                term,
+                params,
+                retain_graph=True,
+                allow_unused=True,
+            )
+            sq_sum = 0.0
+            for g in grads:
+                if g is not None:
+                    sq_sum += float(torch.sum(g.detach() * g.detach()).item())
+            norm = float(sq_sum**0.5)
+            if torch.isfinite(torch.tensor(norm)) and norm > self.eps:
+                grad_norms[name] = norm
+
+        if len(grad_norms) < 2:
+            return dict(self.weights)
+
+        mean_norm = sum(grad_norms.values()) / len(grad_norms)
+        targets = {
+            k: max(self.min_weight, min(self.max_weight, mean_norm / (g + self.eps)))
+            for k, g in grad_norms.items()
+        }
+        for k, tgt in targets.items():
+            self.weights[k] = self.ema_decay * self.weights[k] + (1.0 - self.ema_decay) * tgt
+        self._normalize()
+        return dict(self.weights)
+
+    def to_loss_weights(self, *, lambda_ic: float = 0.0) -> LossWeights:
+        """Convert current balanced weights into a LossWeights dataclass."""
+        return LossWeights(
+            lambda_data=self.weights.get("data", 1.0),
+            lambda_phys=self.weights.get("phys", 1.0),
+            lambda_bc=self.weights.get("bc", 1.0),
+            lambda_ic=lambda_ic,
+        )

@@ -2,7 +2,7 @@
 
 - **Branch:** `varshini-C-R`
 - **Owner:** Person 1 (Scientific Core)
-- **Last Updated:** 2026-12-21
+- **Last Updated:** 2026-12-24
 
 ---
 
@@ -53,9 +53,22 @@
 
 ---
 
-## Next Step (Day 11 Mid-Project Audit & M6)
+## Next Step (Day 14 / M6–M7)
 
-- **Day 11 Mid-Project Audit:** Review Phase 1 scientific foundation, verified FEM Reference Dataset v1, Baseline NN, and 1D/2D PINN prototypes before proceeding to M6 (adaptive collocation sampling and loss balancing).
+- **Multi-Seed Adaptive Ablation & Inverse Estimation Prep:** Run multi-seed comparisons separating RAR, GradNorm, and curriculum under equal full-domain budgets, and prepare Day 14 inverse parameter estimation (`alpha`, `h`).
+
+---
+
+## Day 13: Adaptive PINN Training (RAR Sampling, GradNorm & Time Curriculum) (`COMPLETE`)
+- **Files created/modified:**
+  - [`backend/models/sampling.py`](backend/models/sampling.py) & [`models/sampling.py`](models/sampling.py): `UniformSampler` and `ResidualAdaptiveSampler` (4D Sobol init, 20x candidate pool, PDE-residual selection, deduplication, uniform mixing).
+  - [`backend/models/losses.py`](backend/models/losses.py): `compute_2d_pinn_loss_components` and `GradNormBalancer` (EMA-smoothed, bounded, mean-1 normalized).
+  - [`backend/models/trainer.py`](backend/models/trainer.py): `TimeCurriculumStage` and `train_2d_pinn_adaptive`.
+  - [`experiments/configurations/day13_adaptive.yaml`](experiments/configurations/day13_adaptive.yaml), [`experiments/run_day13_adaptive_pinn.py`](experiments/run_day13_adaptive_pinn.py), [`experiments/results/day13_adaptive_comparison.json`](experiments/results/day13_adaptive_comparison.json), and 3 plots in `experiments/figures/day13_adaptive/`.
+  - [`backend/tests/test_day13_adaptive.py`](backend/tests/test_day13_adaptive.py) & [`docs/adaptive_training.md`](docs/adaptive_training.md).
+- **Measured Day 13 Results (`cpu`, `seed=42`, `300` epochs, `1024` interior + `256` BC pts):**
+  - Uniform PINN: `test_interp RMSE = 9.78 K`, `spatial_holdout RMSE = 4.33 K`, `test_extrap RMSE = 24.44 K` (`Scaled Rel L2 = 0.0855`), `20.30 s`.
+  - Adaptive PINN (Sobol+RAR + GradNorm + Curriculum): `test_interp RMSE = 12.41 K`, `spatial_holdout RMSE = 6.44 K`, `test_extrap RMSE = 23.03 K` (`Scaled Rel L2 = 0.0805`), `24.70 s`, final weights `w=(data: 2.26, phys: 0.14, bc: 0.60)`.
 
 ---
 
