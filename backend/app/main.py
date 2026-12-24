@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -105,6 +108,23 @@ def _resolve_material(
     )
 
 
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+CORS_ORIGINS_ENV_VAR = "AEROTWIN_CORS_ORIGINS"
+
+
+def get_cors_origins(cors_origins: Sequence[str] | None = None) -> list[str]:
+    """Resolve allowed CORS origins from explicit argument, env var, or local defaults."""
+    if cors_origins is not None:
+        return [origin.strip() for origin in cors_origins if origin.strip()]
+    raw_env = os.getenv(CORS_ORIGINS_ENV_VAR)
+    if raw_env is not None:
+        return [origin.strip() for origin in raw_env.split(",") if origin.strip()]
+    return list(DEFAULT_CORS_ORIGINS)
+
+
 def _not_found_response(resource_name: str, item_id: int) -> JSONResponse:
     """Return a standardized 404 ErrorResponse when a persisted resource ID does not exist."""
     return JSONResponse(
@@ -116,7 +136,7 @@ def _not_found_response(resource_name: str, item_id: int) -> JSONResponse:
     )
 
 
-def create_app() -> FastAPI:
+def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
     """Create and configure the AeroTwin FastAPI application."""
     application = FastAPI(
         title="AeroTwin Backend API",
@@ -126,6 +146,17 @@ def create_app() -> FastAPI:
             "for transient 2D turbine-section thermal prediction."
         ),
     )
+
+    allowed_origins = get_cors_origins(cors_origins)
+    if allowed_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=allowed_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_headers=["Content-Type", "Accept"],
+            expose_headers=["X-Time"],
+        )
 
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
