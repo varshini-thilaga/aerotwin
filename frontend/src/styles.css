@@ -65,11 +65,14 @@ select, input[type="range"] { font: inherit; }
 .arow.bad .arow-main { border-color: #d64541; }
 .arow-why { margin: 4px 8px 6px; font-size: 13px; color: var(--ink); }
 .pill { margin-left: auto; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.pill-ok { background: #dff3e6; color: #14532d; }
-.pill-bad { background: #fbdcd8; color: #7a1a12; }
+.pill-ok, .pill-normal { background: #dff3e6; color: #14532d; }
+.pill-bad, .pill-anomaly { background: #fbdcd8; color: #7a1a12; }
+.pill-watching { background: #fdf0d3; color: #6b4300; }
+.arow.watch .arow-main { border-color: #e0a030; }
 @media (prefers-color-scheme: dark) {
-  .pill-ok { background: #173a26; color: #a9e3bc; }
-  .pill-bad { background: #4a1d19; color: #f4b2aa; }
+  .pill-ok, .pill-normal { background: #173a26; color: #a9e3bc; }
+  .pill-bad, .pill-anomaly { background: #4a1d19; color: #f4b2aa; }
+  .pill-watching { background: #43330f; color: #f2d58b; }
 }
 .more { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
 .more summary { cursor: pointer; font-weight: 600; }

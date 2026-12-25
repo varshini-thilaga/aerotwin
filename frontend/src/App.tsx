@@ -89,8 +89,11 @@ export default function App() {
   }, [data, sensors]);
   const markers = useMemo(() => {
     if (!overlays.sensors) return [];
-    const bad = new Set(anomalies.filter((a) => a.anomalous).map((a) => a.id));
-    return sensors.map((s) => (bad.has(s.id) ? { ...s, color: 0xd64541 } : s));
+    const status = new Map(anomalies.map((a) => [a.id, a.status] as const));
+    return sensors.map((s) => {
+      const st = status.get(s.id);
+      return st === "anomaly" ? { ...s, color: 0xd64541 } : st === "watching" ? { ...s, color: 0xe0a030 } : s;
+    });
   }, [overlays.sensors, sensors, anomalies]);
 
   const stdFrame = data ? data.std[frame] : undefined;
