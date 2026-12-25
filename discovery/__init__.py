@@ -2,6 +2,19 @@
 
 from __future__ import annotations
 
+from discovery.calibration import (
+    DEFAULT_NOMINAL_LEVELS,
+    BinnedSpreadErrorResult,
+    CalibrationAnalyzer,
+    CalibrationSummary,
+    ReliabilityDiagramData,
+    analyze_calibration,
+    compute_binned_error_vs_spread,
+    compute_error_uncertainty_correlation,
+    compute_interval_coverage_and_width,
+    compute_reliability_diagram_data,
+    plot_reliability_diagram,
+)
 from discovery.identifiability import (
     PARAM_UNITS,
     FisherIdentifiabilityResult,
@@ -47,7 +60,11 @@ from discovery.uncertainty import (
 
 __all__ = [
     "DEFAULT_ESTIMATOR_BOUNDS",
+    "DEFAULT_NOMINAL_LEVELS",
     "PARAM_UNITS",
+    "BinnedSpreadErrorResult",
+    "CalibrationAnalyzer",
+    "CalibrationSummary",
     "ConfidenceIntervalResult",
     "EnsembleUncertaintyResult",
     "EnsembleUQ",
@@ -59,16 +76,22 @@ __all__ = [
     "MultiStartEstimationResult",
     "ObservationData",
     "ParameterEstimationOutput",
+    "ReliabilityDiagramData",
     "SensitivityResult",
     "ThermalProblemSpec",
     "UncertaintyCalibrationMetrics",
+    "analyze_calibration",
     "analyze_identifiability",
     "analyze_observation_batch",
     "analytical_robin_slab_temperature",
+    "compute_binned_error_vs_spread",
     "compute_empirical_confidence_interval",
     "compute_ensemble_statistics",
+    "compute_error_uncertainty_correlation",
     "compute_fisher_information",
     "compute_gaussian_confidence_interval",
+    "compute_interval_coverage_and_width",
+    "compute_reliability_diagram_data",
     "compute_sensitivity_matrix",
     "estimate_k_and_h",
     "estimate_parameters_nls",
@@ -78,6 +101,7 @@ __all__ = [
     "make_fem_solver_forward",
     "make_scientific_engine_forward",
     "observations_from_sensor_dataset",
+    "plot_reliability_diagram",
     "predict_ensemble_uncertainty",
     "problem_spec_from_dicts",
     "quantify_ensemble_uncertainty",
