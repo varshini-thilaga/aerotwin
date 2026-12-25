@@ -142,6 +142,24 @@ def test_parse_sensor_csv_rejects_invalid_inputs(
             "noise_std_K": [0.5],
         },
         {"observations": "not-a-list"},
+        {
+            "observations": [{"x_m": 0.01, "y_m": 0.005, "t_s": 1.0, "temperature_K": 300.0}],
+            "x_m": [0.01],
+        },
+        {
+            "observations": [
+                {
+                    "x_m": 0.01,
+                    "y_m": 0.005,
+                    "t_s": 1.0,
+                    "temperature_K": 300.0,
+                    "noise_std_K": 0.5,
+                }
+            ],
+            "noise_std_K": 1.0,
+        },
+        b"\xff\xfe",
+        123,
     ],
 )
 def test_parse_sensor_json_rejects_invalid_inputs(
@@ -152,6 +170,20 @@ def test_parse_sensor_json_rejects_invalid_inputs(
     conditions, _, _ = default_problem
     with pytest.raises(ValidationError):
         parse_sensor_json(bad_json, conditions)
+
+
+def test_parse_sensor_rejects_invalid_noise_and_non_string_csv(
+    default_problem: tuple[ThermalConditions, MaterialProperties, ReferenceScales],
+) -> None:
+    """Verify invalid scalar/array noise_std_K arguments and non-string CSV inputs fail."""
+    conditions, _, _ = default_problem
+    with pytest.raises(ValidationError):
+        parse_sensor_csv(123, conditions)  # type: ignore[arg-type]
+
+    valid_records = [{"x_m": 0.01, "y_m": 0.005, "t_s": 1.0, "temperature_K": 300.0}]
+    for bad_noise in (-0.5, float("nan"), True, [0.5, 0.5]):
+        with pytest.raises(ValidationError):
+            parse_sensor_json(valid_records, conditions, noise_std_K=bad_noise)
 
 
 def test_load_missing_sensor_files_raise_validation_error(

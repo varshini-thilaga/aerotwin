@@ -412,6 +412,100 @@ def test_sensor_ingest_json_endpoint_valid_and_invalid() -> None:
     assert ErrorResponse.model_validate(res_temp.json()).error_type == "ValidationError"
 
 
+def test_sensor_ingest_csv_fallback_noise_and_validation_errors() -> None:
+    """Verify CSV ingestion supports fallback noise_std_K and rejects malformed payloads."""
+    fallback_res = client.post(
+        "/api/v1/sensors/ingest/csv",
+        json={
+            "csv_content": (
+                "x_m,y_m,t_s,temperature_K\n0.005,0.002,2.0,320.0\n0.015,0.008,12.0,580.0\n"
+            ),
+            "noise_std_K": 0.75,
+            "material": {"k_W_per_mK": 22.0, "rho_kg_per_m3": 8100.0, "cp_J_per_kgK": 510.0},
+            "persist": False,
+        },
+    )
+    assert fallback_res.status_code == 200
+    parsed = SensorIngestionResponse.model_validate(fallback_res.json())
+    assert parsed.batch_id is None
+    assert parsed.summary.has_noise_std is True
+    assert parsed.observations["noise_std_K"] == [0.75, 0.75]
+    assert (
+        SensorBatchListResponse.model_validate(client.get("/api/v1/sensors/batches").json()).batches
+        == []
+    )
+
+    bad_csv_inputs = [
+        "   \n  ",
+        "x_m,y_m,t_s\n0.005,0.002,2.0\n",
+        "x_m,y_m,t_s,temperature_K\n0.005,0.002,2.0,abc\n",
+        "x_m,y_m,t_s,temperature_K\n0.005,0.002,2.0,nan\n",
+        "x_m,y_m,t_s,temperature_K,noise_std_K\n0.005,0.002,2.0,320.0,-0.2\n",
+    ]
+    for csv_content in bad_csv_inputs:
+        res = client.post("/api/v1/sensors/ingest/csv", json={"csv_content": csv_content})
+        assert res.status_code == 422
+        assert ErrorResponse.model_validate(res.json()).error_type == "ValidationError"
+
+
+@pytest.mark.parametrize(
+    "bad_json_payload",
+    [
+        {
+            "x_m": [0.004, 0.012],
+            "y_m": [0.002],
+            "t_s": [4.0, 16.0],
+            "temperature_K": [350.0, 710.0],
+        },
+        {
+            "x_m": [0.004, 0.012],
+            "y_m": [0.002, 0.006],
+            "t_s": [4.0, 16.0],
+            "temperature_K": [350.0, 710.0],
+            "noise_std_K": -0.5,
+        },
+        {
+            "x_m": [0.004, 0.012],
+            "y_m": [0.002, 0.006],
+            "t_s": [4.0, 16.0],
+            "temperature_K": [350.0, 710.0],
+            "noise_std_K": [0.5],
+        },
+        {
+            "observations": [
+                {
+                    "x_m": 0.004,
+                    "y_m": 0.002,
+                    "t_s": 4.0,
+                    "temperature_K": 350.0,
+                    "noise_std_K": 0.5,
+                },
+                {"x_m": 0.012, "y_m": 0.006, "t_s": 16.0, "temperature_K": 710.0},
+            ]
+        },
+        {
+            "observations": [
+                {
+                    "x_m": 0.004,
+                    "y_m": 0.002,
+                    "t_s": 4.0,
+                    "temperature_K": 350.0,
+                    "noise_std_K": 0.5,
+                },
+            ],
+            "noise_std_K": 1.0,
+        },
+    ],
+)
+def test_sensor_ingest_json_rejects_invalid_shapes_and_noise_configs(
+    bad_json_payload: dict[str, Any],
+) -> None:
+    """Verify JSON ingestion endpoint returns HTTP 422 on mismatched shapes and noise."""
+    res = client.post("/api/v1/sensors/ingest/json", json=bad_json_payload)
+    assert res.status_code == 422
+    assert ErrorResponse.model_validate(res.json()).error_type == "ValidationError"
+
+
 def test_sensor_batch_persistence_list_and_retrieve_endpoints() -> None:
     """Verify ingested CSV/JSON batches persist to SQLite and can be listed and fetched."""
     csv_res = client.post(
