@@ -126,6 +126,8 @@ def _parse_record_sequence(
                 _parse_finite_float(record["noise_std_K"], "noise_std_K", row_index=idx)
             )
 
+    if has_row_noise and noise_std_K is not None:
+        raise ValidationError("Provide noise_std_K either per-record or at the top level, not both")
     effective_noise = row_noise if has_row_noise else noise_std_K
     return _build_observation_batch(
         columns,
@@ -222,11 +224,17 @@ def parse_sensor_json(
             "JSON sensor payload must be an object or a list of observation objects"
         )
 
+    payload_noise = parsed["noise_std_K"] if parsed.get("noise_std_K") is not None else noise_std_K
     if "observations" in parsed:
+        mixed_columns = [field for field in REQUIRED_SENSOR_FIELDS if field in parsed]
+        if mixed_columns:
+            raise ValidationError(
+                "JSON sensor payload must use either 'observations' or columnar arrays, "
+                f"not both (found: {mixed_columns})"
+            )
         obs_list = parsed["observations"]
         if not isinstance(obs_list, Sequence) or isinstance(obs_list, (str, bytes, bytearray)):
             raise ValidationError("'observations' must be a list of observation objects")
-        payload_noise = parsed.get("noise_std_K", noise_std_K)
         return _parse_record_sequence(
             obs_list,
             conditions,
@@ -256,7 +264,6 @@ def parse_sensor_json(
             _parse_finite_float(val, field, row_index=i) for i, val in enumerate(raw_col)
         ]
 
-    payload_noise = parsed.get("noise_std_K", noise_std_K)
     return _build_observation_batch(
         columns,
         conditions,
