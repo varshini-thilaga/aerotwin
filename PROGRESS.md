@@ -53,3 +53,4 @@
 - Added condition panel (T_gas, h_scale, ramp) with contract-shaped run request, and metrics panel for the model comparison table (placeholder values; 50 frontend and 18 geometry tests passing)
 - Added typed API client (runs, field, anomalies, placement) with schema version check; run button calls POST /runs when VITE_API_URL is set (62 frontend tests passing)
 - Added persistence window (3 steps) and a watching state to the anomaly check, so single noisy readings do not raise alarms (73 frontend tests passing)
+- Wrote demo script (walkthrough, screenshot list, troubleshooting) and updated the frontend README with the feature map and placeholder list
