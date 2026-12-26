@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+from discovery.anomaly import (
+    AnomalyDetectionResult,
+    AnomalyDetector,
+    AnomalyLocalizationResult,
+    AnomalyLocalizer,
+    FaultRegion,
+    NormalEnvelope,
+)
 from discovery.calibration import (
     DEFAULT_NOMINAL_LEVELS,
     BinnedSpreadErrorResult,
@@ -62,18 +70,24 @@ __all__ = [
     "DEFAULT_ESTIMATOR_BOUNDS",
     "DEFAULT_NOMINAL_LEVELS",
     "PARAM_UNITS",
+    "AnomalyDetectionResult",
+    "AnomalyDetector",
+    "AnomalyLocalizationResult",
+    "AnomalyLocalizer",
     "BinnedSpreadErrorResult",
     "CalibrationAnalyzer",
     "CalibrationSummary",
     "ConfidenceIntervalResult",
     "EnsembleUncertaintyResult",
     "EnsembleUQ",
+    "FaultRegion",
     "FisherIdentifiabilityResult",
     "ForwardModelFn",
     "InverseEstimationConfig",
     "InverseRecoveryMetrics",
     "InverseThermalEstimator",
     "MultiStartEstimationResult",
+    "NormalEnvelope",
     "ObservationData",
     "ParameterEstimationOutput",
     "ReliabilityDiagramData",
