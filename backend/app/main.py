@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Annotated, Literal
 
 import numpy as np
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -113,6 +113,7 @@ DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://127.0.0.1:5173",
 )
 CORS_ORIGINS_ENV_VAR = "AEROTWIN_CORS_ORIGINS"
+PositiveResourceId = Annotated[int, Path(ge=1, description="Positive persisted record ID")]
 
 
 def get_cors_origins(cors_origins: Sequence[str] | None = None) -> list[str]:
@@ -509,7 +510,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
         tags=["sensors"],
     )
     def get_sensor_batch(
-        batch_id: int,
+        batch_id: PositiveResourceId,
         runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
         db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object] | JSONResponse:
@@ -530,7 +531,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
         tags=["sensors"],
     )
     def delete_sensor_batch(
-        batch_id: int,
+        batch_id: PositiveResourceId,
         db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object] | JSONResponse:
         """Delete a persisted sensor observation batch and its child rows by ID."""
@@ -571,7 +572,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
         tags=["runs"],
     )
     def get_run(
-        run_id: int,
+        run_id: PositiveResourceId,
         db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object] | JSONResponse:
         """Retrieve a persisted thermal prediction run summary by ID."""
@@ -591,7 +592,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
         tags=["runs"],
     )
     def delete_run(
-        run_id: int,
+        run_id: PositiveResourceId,
         db: Annotated[Session, Depends(get_db_session)],
     ) -> dict[str, object] | JSONResponse:
         """Delete a persisted thermal prediction run by ID."""
