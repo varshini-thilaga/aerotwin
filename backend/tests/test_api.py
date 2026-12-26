@@ -1105,3 +1105,38 @@ def test_cors_supports_custom_env_origins(monkeypatch: pytest.MonkeyPatch) -> No
     rejected = custom_client.get("/health", headers={"Origin": "http://localhost:5173"})
     assert rejected.status_code == 200
     assert "access-control-allow-origin" not in rejected.headers
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/sensors/batches/0"),
+        ("GET", "/api/v1/sensors/batches/-1"),
+        ("DELETE", "/api/v1/sensors/batches/0"),
+        ("DELETE", "/api/v1/sensors/batches/-5"),
+        ("GET", "/api/v1/runs/0"),
+        ("GET", "/api/v1/runs/-1"),
+        ("DELETE", "/api/v1/runs/0"),
+        ("DELETE", "/api/v1/runs/-5"),
+    ],
+)
+def test_non_positive_resource_ids_return_422(method: str, path: str) -> None:
+    """Verify non-positive batch_id and run_id path parameters fail with HTTP 422."""
+    response = client.request(method, path)
+    assert response.status_code == 422
+    err = ErrorResponse.model_validate(response.json())
+    assert err.error_type == "RequestValidationError"
+    assert err.detail
+
+
+def test_openapi_enforces_minimum_one_on_resource_id_paths() -> None:
+    """Verify OpenAPI schema documents minimum=1 on batch_id and run_id path parameters."""
+    spec = client.get("/openapi.json").json()
+    for route_path, param_name in (
+        ("/api/v1/sensors/batches/{batch_id}", "batch_id"),
+        ("/api/v1/runs/{run_id}", "run_id"),
+    ):
+        for method in ("get", "delete"):
+            params = spec["paths"][route_path][method]["parameters"]
+            id_param = next(p for p in params if p["name"] == param_name)
+            assert id_param["schema"]["minimum"] == 1
