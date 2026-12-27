@@ -13,7 +13,7 @@ interface Props {
 
 export default function ReliabilityBadge({ level, maxStd }: Props) {
   return (
-    <span className={`badge badge-${level}`} title="Based on the largest model uncertainty (std) in the current frame">
+    <span role="status" className={`badge badge-${level}`} title="Based on the largest model uncertainty (std) in the current frame">
       {TEXT[level]}
       <span className="badge-detail">max ± {maxStd.toFixed(0)} K</span>
     </span>

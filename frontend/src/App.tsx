@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import BladeViewer from "./components/BladeViewer";
 import { cssGradient, rangeOf } from "./components/Colormap";
 import AnomalyPanel from "./components/AnomalyPanel";
+import ErrorBoundary from "./components/ErrorBoundary";
 import CompareView from "./components/CompareView";
 import ConditionPanel from "./components/ConditionPanel";
 import MetricsPanel from "./components/MetricsPanel";
@@ -123,6 +124,7 @@ export default function App() {
         <ReliabilityBadge level={level} maxStd={maxStd} />
       </header>
 
+      <ErrorBoundary label="The 3D view">
       {compare && data && reference ? (
         <CompareView data={{ ...data, reference }} frame={frame} extruded={extruded} />
       ) : (
@@ -138,6 +140,7 @@ export default function App() {
         flags={flags}
       />
       )}
+      </ErrorBoundary>
 
       <LayerPanel
         layer={layer}
@@ -214,7 +217,7 @@ export default function App() {
                 ? "Request sent to POST /api/v1/runs:"
                 : "Backend not connected (set VITE_API_URL). This is the request that would be sent to POST /api/v1/runs:"}
             </p>
-            {runStatus && <p className="note">{runStatus}</p>}
+            {runStatus && <p className="note" role="status">{runStatus}</p>}
             <pre>{JSON.stringify(pendingRequest, null, 2)}</pre>
           </div>
         )}

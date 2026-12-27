@@ -11,7 +11,7 @@ export default function AnomalyPanel({ results, firstFlagged, onSelect }: Props)
   const watching = results.filter((r) => r.status === "watching");
   return (
     <section className="anomaly" aria-label="Sensor check">
-      <p className="anomaly-head">
+      <p className="anomaly-head" aria-live="polite">
         Sensor check:{" "}
         {flagged.length > 0
           ? `${flagged.length} of ${results.length} sensors outside the expected range`
