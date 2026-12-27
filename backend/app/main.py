@@ -62,10 +62,12 @@ from backend.inference import (
     AeroTwinError,
     ConfigurationError,
     FieldGridSpec,
+    ModelMetadata,
     ObservationBatch,
     SchemaVersionError,
     ThermalThresholds,
     ValidationError,
+    check_schema_compatibility,
     export_temperature_field_dict,
 )
 from backend.physics import MaterialProperties
@@ -106,6 +108,12 @@ def _resolve_material(
         rho_kg_per_m3=override.rho_kg_per_m3,
         cp_J_per_kgK=override.cp_J_per_kgK,
     )
+
+
+def _verify_interface_schema(schema_version: str, metadata: ModelMetadata) -> None:
+    """Verify result and engine metadata major schema versions match INTERFACE_SCHEMA_VERSION."""
+    check_schema_compatibility(schema_version, INTERFACE_SCHEMA_VERSION, kind="interface")
+    check_schema_compatibility(metadata.schema_version, INTERFACE_SCHEMA_VERSION, kind="interface")
 
 
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
@@ -249,6 +257,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             return_gradients=payload.return_gradients,
             return_spread=payload.return_spread,
         )
+        _verify_interface_schema(result.schema_version, result.metadata)
         response: dict[str, object] = {
             "schema_version": result.schema_version,
             "count": int(result.temperature_K.size),
@@ -302,6 +311,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             return_gradients=payload.return_gradients,
             return_spread=payload.return_spread,
         )
+        _verify_interface_schema(field.schema_version, field.metadata)
         response = export_temperature_field_dict(field)
         if payload.persist:
             record = save_prediction_run(
@@ -351,6 +361,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             return_spread=payload.return_spread,
         )
         analysis = runtime.engine.analyze_thermal(field, thresholds=thresholds)
+        _verify_interface_schema(analysis.schema_version, analysis.metadata)
         return {
             "schema_version": analysis.schema_version,
             "t_s": field.t_s.tolist(),
@@ -401,6 +412,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             conditions,
             material,
         )
+        _verify_interface_schema(assessment.schema_version, assessment.metadata)
         return {
             "schema_version": assessment.schema_version,
             "count": int(assessment.uncertainty_K.size),
