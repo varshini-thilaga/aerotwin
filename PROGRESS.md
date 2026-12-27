@@ -54,3 +54,4 @@
 - Added typed API client (runs, field, anomalies, placement) with schema version check; run button calls POST /runs when VITE_API_URL is set (62 frontend tests passing)
 - Added persistence window (3 steps) and a watching state to the anomaly check, so single noisy readings do not raise alarms (73 frontend tests passing)
 - Wrote demo script (walkthrough, screenshot list, troubleshooting) and updated the frontend README with the feature map and placeholder list
+- Polish: keyboard shortcuts for playback, error fallback when WebGL is unavailable, accessibility announcements and reduced-motion support (83 frontend tests passing)
