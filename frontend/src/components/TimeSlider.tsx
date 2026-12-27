@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { keyAction, stepFrame } from "../keyboard";
 import { SPEEDS, frameIntervalMs, nextFrame, type Speed } from "./playback";
 
 interface Props {
@@ -17,6 +18,18 @@ export default function TimeSlider({ times, frame, onChange }: Props) {
     const id = window.setInterval(() => onChange(nextFrame(frame, count)), frameIntervalMs(speed));
     return () => window.clearInterval(id);
   }, [playing, speed, frame, count, onChange]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = keyAction(e.key, e.target as HTMLElement | null, e.ctrlKey || e.metaKey || e.altKey);
+      if (!action) return;
+      e.preventDefault();
+      if (action === "toggle") setPlaying((p) => !p);
+      else onChange(stepFrame(action, frame, count));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [frame, count, onChange]);
 
   return (
     <div className="timeslider">
@@ -46,6 +59,7 @@ export default function TimeSlider({ times, frame, onChange }: Props) {
           ))}
         </select>
       </label>
+      <span className="hint shortcuts">Keys: Space play/pause, ← → step, Home/End</span>
     </div>
   );
 }
