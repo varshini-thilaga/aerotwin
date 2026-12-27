@@ -7,8 +7,10 @@ from discovery.anomaly import (
     AnomalyDetector,
     AnomalyLocalizationResult,
     AnomalyLocalizer,
+    AnomalyPerformanceMetrics,
     FaultRegion,
     NormalEnvelope,
+    evaluate_anomaly_performance,
 )
 from discovery.calibration import (
     DEFAULT_NOMINAL_LEVELS,
@@ -74,6 +76,7 @@ __all__ = [
     "AnomalyDetector",
     "AnomalyLocalizationResult",
     "AnomalyLocalizer",
+    "AnomalyPerformanceMetrics",
     "BinnedSpreadErrorResult",
     "CalibrationAnalyzer",
     "CalibrationSummary",
@@ -109,6 +112,7 @@ __all__ = [
     "compute_sensitivity_matrix",
     "estimate_k_and_h",
     "estimate_parameters_nls",
+    "evaluate_anomaly_performance",
     "evaluate_inverse_recovery",
     "evaluate_uncertainty_calibration",
     "load_observations_from_sensor_archive",

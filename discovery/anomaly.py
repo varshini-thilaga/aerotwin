@@ -21,7 +21,8 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.stats import norm
+from scipy.spatial import cKDTree
+from scipy.stats import norm, rankdata
 
 from discovery.identifiability import ObservationData
 from discovery.uncertainty import (
@@ -169,6 +170,33 @@ class NormalEnvelope:
         )
 
     @classmethod
+    def from_field_models(
+        cls,
+        models: Sequence[Any],
+        grid: Any,
+        conditions: Any,
+        material: Any,
+        *,
+        noise_std_K: float | NDArray[np.float64] = 0.0,
+        z_threshold: float | None = 3.0,
+        confidence_level: float | None = None,
+        ddof: int = 1,
+        eps_std: float = 1e-12,
+    ) -> NormalEnvelope:
+        """Evaluate AeroTwin ensemble models over a FieldGridSpec and build a NormalEnvelope."""
+        uq_level = 0.90 if confidence_level is None else float(confidence_level)
+        uq = EnsembleUQ(models, confidence_level=uq_level, ddof=ddof).predict_field(
+            grid, conditions, material
+        )
+        return cls.from_uncertainty_result(
+            uq,
+            noise_std_K=noise_std_K,
+            z_threshold=z_threshold,
+            confidence_level=confidence_level,
+            eps_std=eps_std,
+        )
+
+    @classmethod
     def from_models(
         cls,
         models: Sequence[Any],
@@ -188,6 +216,33 @@ class NormalEnvelope:
         uq_level = 0.90 if confidence_level is None else float(confidence_level)
         uq = EnsembleUQ(models, confidence_level=uq_level, ddof=ddof).predict(
             x_m, y_m, t_s, conditions, material
+        )
+        return cls.from_uncertainty_result(
+            uq,
+            noise_std_K=noise_std_K,
+            z_threshold=z_threshold,
+            confidence_level=confidence_level,
+            eps_std=eps_std,
+        )
+
+    @classmethod
+    def from_field_models(
+        cls,
+        models: Sequence[Any],
+        grid: Any,
+        conditions: Any,
+        material: Any,
+        *,
+        noise_std_K: float | NDArray[np.float64] = 0.0,
+        z_threshold: float | None = 3.0,
+        confidence_level: float | None = None,
+        ddof: int = 1,
+        eps_std: float = 1e-12,
+    ) -> NormalEnvelope:
+        """Evaluate AeroTwin ensemble models over a FieldGridSpec and build a NormalEnvelope."""
+        uq_level = 0.90 if confidence_level is None else float(confidence_level)
+        uq = EnsembleUQ(models, confidence_level=uq_level, ddof=ddof).predict_field(
+            grid, conditions, material
         )
         return cls.from_uncertainty_result(
             uq,
@@ -336,6 +391,47 @@ class AnomalyLocalizationResult:
         }
 
 
+@dataclass(frozen=True)
+class AnomalyPerformanceMetrics:
+    """Detection classification and spatiotemporal localization performance metrics."""
+
+    tp: int
+    fp: int
+    tn: int
+    fn: int
+    precision: float
+    recall: float
+    f1_score: float
+    false_positive_rate: float
+    specificity: float
+    accuracy: float
+    auroc: float | None
+    peak_localization_error_m: float | None
+    centroid_localization_error_m: float | None
+    onset_time_error_s: float | None
+    peak_time_error_s: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize performance metrics to a JSON-compatible dictionary."""
+        return {
+            "tp": self.tp,
+            "fp": self.fp,
+            "tn": self.tn,
+            "fn": self.fn,
+            "precision": self.precision,
+            "recall": self.recall,
+            "f1_score": self.f1_score,
+            "false_positive_rate": self.false_positive_rate,
+            "specificity": self.specificity,
+            "accuracy": self.accuracy,
+            "auroc": self.auroc,
+            "peak_localization_error_m": self.peak_localization_error_m,
+            "centroid_localization_error_m": self.centroid_localization_error_m,
+            "onset_time_error_s": self.onset_time_error_s,
+            "peak_time_error_s": self.peak_time_error_s,
+        }
+
+
 def _coerce_envelope(
     envelope_or_predictions: Any,
     *,
@@ -396,6 +492,7 @@ class AnomalyDetector:
         *,
         z_threshold: float = 3.0,
         max_ensemble_std_K: float | None = None,
+        uncertainty_scale_factor: float | None = None,
         ddof: int = 1,
         eps_std: float = 1e-12,
     ) -> None:
@@ -407,6 +504,14 @@ class AnomalyDetector:
             raise ValueError(
                 f"max_ensemble_std_K must be finite and positive, got {max_ensemble_std_K!r}"
             )
+        if uncertainty_scale_factor is not None and (
+            not math.isfinite(float(uncertainty_scale_factor))
+            or float(uncertainty_scale_factor) <= 1.0
+        ):
+            raise ValueError(
+                "uncertainty_scale_factor must be finite and > 1.0, "
+                f"got {uncertainty_scale_factor!r}"
+            )
         if int(ddof) < 0:
             raise ValueError(f"ddof must be non-negative, got {ddof}")
         if not math.isfinite(float(eps_std)) or float(eps_std) <= 0.0:
@@ -415,6 +520,9 @@ class AnomalyDetector:
         self.z_threshold = float(z_threshold)
         self.max_ensemble_std_K = (
             None if max_ensemble_std_K is None else float(max_ensemble_std_K)
+        )
+        self.uncertainty_scale_factor = (
+            None if uncertainty_scale_factor is None else float(uncertainty_scale_factor)
         )
         self.ddof = int(ddof)
         self.eps_std = float(eps_std)
@@ -441,10 +549,16 @@ class AnomalyDetector:
 
         # Residual anomalies account for both ensemble uncertainty and sensor noise.
         residual_anomaly = abs_z > envelope.z_threshold
+        uncertainty_anomaly = np.zeros_like(residual_anomaly, dtype=bool)
         if self.max_ensemble_std_K is not None:
-            uncertainty_anomaly = envelope.ensemble_std_K > self.max_ensemble_std_K
-        else:
-            uncertainty_anomaly = np.zeros_like(residual_anomaly, dtype=bool)
+            uncertainty_anomaly |= envelope.ensemble_std_K > self.max_ensemble_std_K
+        if self.uncertainty_scale_factor is not None:
+            med_ens = float(np.median(envelope.ensemble_std_K))
+            med_noise = float(np.median(envelope.noise_std_K))
+            baseline_std = max(med_ens, med_noise, self.eps_std)
+            uncertainty_anomaly |= (
+                envelope.ensemble_std_K > self.uncertainty_scale_factor * baseline_std
+            )
         is_anomaly = residual_anomaly | uncertainty_anomaly
 
         flat_idx = np.flatnonzero(is_anomaly.ravel())
@@ -536,10 +650,10 @@ def _cluster_anomalies(
     ay = y[anom_indices]
     at = t[anom_indices]
 
-    dx = ax[:, None] - ax[None, :]
-    dy = ay[:, None] - ay[None, :]
-    dt = np.abs(at[:, None] - at[None, :])
-    adj = (np.hypot(dx, dy) <= spatial_radius_m) & (dt <= time_gap_s)
+    # Spatial cKDTree search avoids O(n_anom^2) memory on dense 3D fields.
+    coords_xy = np.column_stack([ax, ay])
+    tree = cKDTree(coords_xy)
+    cand_neighbors = tree.query_ball_point(coords_xy, r=spatial_radius_m * (1.0 + 1e-12))
 
     visited = np.zeros(n_anom, dtype=bool)
     raw_clusters: list[NDArray[np.intp]] = []
@@ -552,10 +666,16 @@ def _cluster_anomalies(
         while stack:
             curr = stack.pop()
             members.append(curr)
-            neighbors = np.flatnonzero(adj[curr] & ~visited)
-            for nb in neighbors:
-                visited[nb] = True
-                stack.append(int(nb))
+            for nb in cand_neighbors[curr]:
+                if visited[nb]:
+                    continue
+                if (
+                    math.hypot(float(ax[curr] - ax[nb]), float(ay[curr] - ay[nb]))
+                    <= spatial_radius_m
+                    and abs(float(at[curr] - at[nb])) <= time_gap_s
+                ):
+                    visited[nb] = True
+                    stack.append(int(nb))
         raw_clusters.append(anom_indices[np.asarray(members, dtype=np.intp)])
 
     # Sort clusters by peak |z| descending, then build FaultRegion summaries.
@@ -729,3 +849,131 @@ class AnomalyLocalizer:
             noise_std_K=noise,
             detection=detection,
         )
+
+    def localize_field(
+        self,
+        x_axis_m: Any,
+        y_axis_m: Any,
+        t_axis_s: Any,
+        observed_field_K: Any,
+        envelope_or_predictions: Any,
+        *,
+        noise_std_K: float | NDArray[np.float64] | None = None,
+        detection: AnomalyDetectionResult | None = None,
+    ) -> AnomalyLocalizationResult:
+        """Localize anomalies on a structured ``(Nt, Ny, Nx)`` field given 1D axes."""
+        x_ax = _validate_finite_array(x_axis_m, "x_axis_m")
+        y_ax = _validate_finite_array(y_axis_m, "y_axis_m")
+        t_ax = _validate_finite_array(t_axis_s, "t_axis_s")
+        if x_ax.ndim != 1 or y_ax.ndim != 1 or t_ax.ndim != 1:
+            raise ValueError("x_axis_m, y_axis_m, and t_axis_s must be 1D arrays")
+        expected_shape = (t_ax.size, y_ax.size, x_ax.size)
+        obs_arr = _validate_finite_array(observed_field_K, "observed_field_K", expected_shape)
+        t_grid, y_grid, x_grid = np.meshgrid(t_ax, y_ax, x_ax, indexing="ij")
+        return self.localize(
+            x_grid,
+            y_grid,
+            t_grid,
+            obs_arr,
+            envelope_or_predictions,
+            noise_std_K=noise_std_K,
+            detection=detection,
+        )
+
+
+def _compute_binary_auroc(
+    scores: NDArray[np.float64],
+    labels: NDArray[np.bool_],
+) -> float | None:
+    n_pos = int(np.sum(labels))
+    n_neg = int(labels.size - n_pos)
+    if n_pos == 0 or n_neg == 0:
+        return None
+    ranks = rankdata(scores, method="average")
+    sum_pos_ranks = float(np.sum(ranks[labels]))
+    return float((sum_pos_ranks - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
+
+
+def evaluate_anomaly_performance(
+    result: AnomalyDetectionResult | AnomalyLocalizationResult,
+    ground_truth_mask: Any,
+    *,
+    true_center_m: tuple[float, float] | None = None,
+    true_onset_t_s: float | None = None,
+    true_peak_t_s: float | None = None,
+) -> AnomalyPerformanceMetrics:
+    """Evaluate classification (precision/recall/F1/AUROC) and localization accuracy."""
+    if isinstance(result, AnomalyLocalizationResult):
+        det = result.detection
+        loc: AnomalyLocalizationResult | None = result
+    else:
+        det = result
+        loc = None
+
+    truth = np.asarray(ground_truth_mask, dtype=bool)
+    if truth.shape != det.is_anomaly.shape:
+        raise ValueError(
+            f"ground_truth_mask shape {truth.shape} must match detection shape "
+            f"{det.is_anomaly.shape}"
+        )
+
+    pred = det.is_anomaly
+    tp = int(np.sum(pred & truth))
+    fp = int(np.sum(pred & ~truth))
+    tn = int(np.sum(~pred & ~truth))
+    fn = int(np.sum(~pred & truth))
+
+    precision = float(tp / (tp + fp)) if (tp + fp) > 0 else (1.0 if fn == 0 else 0.0)
+    recall = float(tp / (tp + fn)) if (tp + fn) > 0 else 1.0
+    f1 = (
+        float(2.0 * precision * recall / (precision + recall))
+        if (precision + recall) > 0.0
+        else 0.0
+    )
+    fpr = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
+    specificity = 1.0 - fpr
+    accuracy = float((tp + tn) / truth.size)
+    auroc = _compute_binary_auroc(det.abs_z_scores.ravel(), truth.ravel())
+
+    peak_err: float | None = None
+    centroid_err: float | None = None
+    onset_err: float | None = None
+    peak_t_err: float | None = None
+    if loc is not None and loc.anomaly_detected:
+        if true_center_m is not None:
+            if loc.peak_coordinates_m is not None:
+                peak_err = float(
+                    math.hypot(
+                        loc.peak_coordinates_m[0] - float(true_center_m[0]),
+                        loc.peak_coordinates_m[1] - float(true_center_m[1]),
+                    )
+                )
+            if loc.affected_spatial_centroid_m is not None:
+                centroid_err = float(
+                    math.hypot(
+                        loc.affected_spatial_centroid_m[0] - float(true_center_m[0]),
+                        loc.affected_spatial_centroid_m[1] - float(true_center_m[1]),
+                    )
+                )
+        if true_onset_t_s is not None and loc.onset_time_s is not None:
+            onset_err = float(abs(loc.onset_time_s - float(true_onset_t_s)))
+        if true_peak_t_s is not None and loc.peak_coordinates_m is not None:
+            peak_t_err = float(abs(loc.peak_coordinates_m[2] - float(true_peak_t_s)))
+
+    return AnomalyPerformanceMetrics(
+        tp=tp,
+        fp=fp,
+        tn=tn,
+        fn=fn,
+        precision=precision,
+        recall=recall,
+        f1_score=f1,
+        false_positive_rate=fpr,
+        specificity=specificity,
+        accuracy=accuracy,
+        auroc=auroc,
+        peak_localization_error_m=peak_err,
+        centroid_localization_error_m=centroid_err,
+        onset_time_error_s=onset_err,
+        peak_time_error_s=peak_t_err,
+    )
