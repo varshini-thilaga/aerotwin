@@ -15,6 +15,7 @@ from discovery import (
     ObservationData,
     ThermalProblemSpec,
     analytical_robin_slab_temperature,
+    evaluate_anomaly_performance,
 )
 
 
@@ -218,3 +219,129 @@ def test_observation_data_and_model_envelope_integration() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         NormalEnvelope.from_mean_and_std(np.ones(3), np.ones(3), noise_std_K=-0.1)
     assert math.isfinite(env_models.to_dict()["mean_total_std_K"])
+
+
+def test_detection_and_localization_performance_on_transient_fault_and_field() -> None:
+    """Verify precision, recall, F1, AUROC, localization accuracy, and 3D field support."""
+    rng = np.random.default_rng(123)
+    spec = ThermalProblemSpec()
+    xs = np.linspace(0.002, 0.018, 9, dtype=np.float64)
+    ys = np.linspace(0.001, 0.009, 5, dtype=np.float64)
+    ts = np.linspace(0.5, 20.0, 20, dtype=np.float64)
+    t_grid, y_grid, x_grid = np.meshgrid(ts, ys, xs, indexing="ij")
+    xp, yp, tp = x_grid.ravel(), y_grid.ravel(), t_grid.ravel()
+
+    T_clean = analytical_robin_slab_temperature(xp, yp, tp, spec)
+    ens_sigma = 1.5 + 1.5 * (yp / spec.Ly_m)
+    preds = T_clean[None, :] + rng.normal(
+        0.0, 1.0, size=(30, xp.size)
+    ) * ens_sigma[None, :]
+    healthy_obs = T_clean + rng.normal(0.0, 1.0, size=xp.size)
+
+    # Normal baseline: false-positive rate stays <= 1% at 3.5-sigma
+    detector = AnomalyDetector(z_threshold=3.5)
+    det_healthy = detector.detect(healthy_obs, preds, noise_std_K=1.0)
+    perf_healthy = evaluate_anomaly_performance(
+        det_healthy, np.zeros_like(healthy_obs, dtype=bool)
+    )
+    assert perf_healthy.false_positive_rate <= 0.01
+    assert perf_healthy.specificity >= 0.99
+    assert perf_healthy.auroc is None
+
+    # Injected Gaussian hotspot fault centered at (0.014, 0.007) starting at t = 8.0 s
+    true_cx, true_cy, true_onset = 0.014, 0.007, 8.0
+    fault_amp = (
+        60.0
+        * np.exp(-((xp - true_cx) ** 2 + (yp - true_cy) ** 2) / (2.0 * 0.0020**2))
+        * (tp >= true_onset)
+        * (1.0 - np.exp(-np.maximum(tp - true_onset, 0.0) / 2.5))
+    )
+    faulted_obs = healthy_obs + fault_amp
+    env = NormalEnvelope.from_ensemble_predictions(preds, noise_std_K=1.0, z_threshold=3.0)
+    det_fault = AnomalyDetector(z_threshold=3.0).detect(faulted_obs, env)
+    loc_fault = AnomalyLocalizer(
+        spatial_radius_m=0.0035, time_gap_s=2.0
+    ).localize(xp, yp, tp, faulted_obs, env, detection=det_fault)
+
+    # Significant fault points where injected shift exceeds 3.0 * total_std
+    truth_mask = fault_amp > (3.0 * env.total_std_K)
+    perf = evaluate_anomaly_performance(
+        loc_fault,
+        truth_mask,
+        true_center_m=(true_cx, true_cy),
+        true_onset_t_s=true_onset,
+        true_peak_t_s=20.0,
+    )
+    assert perf.precision >= 0.90
+    assert perf.recall >= 0.90
+    assert perf.f1_score >= 0.90
+    assert perf.auroc is not None and perf.auroc > 0.98
+    assert perf.centroid_localization_error_m is not None
+    assert perf.centroid_localization_error_m < 0.0025
+    assert perf.onset_time_error_s is not None and perf.onset_time_error_s <= 1.5
+    assert perf.to_dict()["f1_score"] == pytest.approx(perf.f1_score)
+
+    # 3D field envelope + localize_field + relative uncertainty_scale_factor check
+    class _FakeFieldModel:
+        def __init__(self, k_val: float, spike: float) -> None:
+            self._k = k_val
+            self._spike = spike
+
+        def predict_field(
+            self,
+            grid: SimpleNamespace,
+            conditions: object,
+            material: object,
+            *,
+            return_gradients: bool = True,
+            return_spread: bool = False,
+        ) -> SimpleNamespace:
+            del conditions, material, return_gradients, return_spread
+            tt, yy, xx = np.meshgrid(grid.t_s, grid.y_m, grid.x_m, indexing="ij")
+            vals = analytical_robin_slab_temperature(
+                xx.ravel(), yy.ravel(), tt.ravel(), ThermalProblemSpec(k_W_per_mK=self._k)
+            ).reshape(tt.shape)
+            # Inject localized model disagreement spike at corner index (-1, -1, -1)
+            vals[-1, -1, -1] += self._spike
+            return SimpleNamespace(temperature_K=vals)
+
+    grid = SimpleNamespace(
+        x_m=np.linspace(0.002, 0.018, 5),
+        y_m=np.linspace(0.001, 0.009, 4),
+        t_s=np.linspace(1.0, 20.0, 5),
+    )
+    f_models = [_FakeFieldModel(20.0, s) for s in (-30.0, 0.0, 30.0)]
+    field_env = NormalEnvelope.from_field_models(
+        f_models, grid, conditions=None, material=None, noise_std_K=1.0
+    )
+    assert field_env.mean_K.shape == (5, 4, 5)
+    rel_det = AnomalyDetector(z_threshold=3.5, uncertainty_scale_factor=5.0)
+    field_loc = AnomalyLocalizer(rel_det).localize_field(
+        grid.x_m, grid.y_m, grid.t_s, field_env.mean_K, field_env
+    )
+    assert field_loc.anomaly_detected is True
+    assert field_loc.n_anomalies == 1
+    assert field_loc.clusters[0].fault_polarity == "uncertainty_only"
+
+    # Large anomalous point cloud clustering scalability check (cKDTree path)
+    nx_lg, ny_lg, nt_lg = 20, 15, 10
+    tg_l, yg_l, xg_l = np.meshgrid(
+        np.linspace(1.0, 10.0, nt_lg),
+        np.linspace(0.0, 0.01, ny_lg),
+        np.linspace(0.0, 0.02, nx_lg),
+        indexing="ij",
+    )
+    mean_lg = np.full(xg_l.shape, 400.0, dtype=np.float64)
+    std_lg = np.ones(xg_l.shape, dtype=np.float64)
+    obs_lg = mean_lg.copy()
+    # Two separated spatial fault zones across all 10 time steps -> 2 clusters, ~2000+ points
+    zone_a = xg_l <= 0.005
+    zone_b = xg_l >= 0.015
+    obs_lg[zone_a] += 25.0
+    obs_lg[zone_b] -= 25.0
+    env_lg = NormalEnvelope.from_mean_and_std(mean_lg, std_lg, noise_std_K=0.5, z_threshold=3.0)
+    loc_lg = AnomalyLocalizer(
+        AnomalyDetector(z_threshold=3.0), spatial_radius_m=0.002, time_gap_s=2.0
+    ).localize(xg_l, yg_l, tg_l, obs_lg, env_lg)
+    assert len(loc_lg.clusters) == 2
+    assert loc_lg.n_anomalies == int(np.sum(zone_a | zone_b))
