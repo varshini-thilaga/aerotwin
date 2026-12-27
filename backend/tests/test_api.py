@@ -1140,3 +1140,72 @@ def test_openapi_enforces_minimum_one_on_resource_id_paths() -> None:
             params = spec["paths"][route_path][method]["parameters"]
             id_param = next(p for p in params if p["name"] == param_name)
             assert id_param["schema"]["minimum"] == 1
+
+
+@pytest.mark.parametrize("mismatch_target", ["result", "metadata"])
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        (
+            "/api/v1/predict",
+            {"x_m": [0.005], "y_m": [0.002], "t_s": [5.0], "persist": True},
+        ),
+        (
+            "/api/v1/predict/field",
+            {"x_m": [0.0, 0.02], "y_m": [0.0, 0.01], "t_s": [0.0, 20.0], "persist": True},
+        ),
+        (
+            "/api/v1/analyze/thermal",
+            {"x_m": [0.0, 0.02], "y_m": [0.0, 0.01], "t_s": [0.0, 20.0]},
+        ),
+        (
+            "/api/v1/reliability/assess",
+            {"x_m": [0.005], "y_m": [0.002], "t_s": [5.0]},
+        ),
+    ],
+)
+def test_engine_endpoints_reject_incompatible_schema_version_and_skip_persist(
+    endpoint: str,
+    payload: dict[str, Any],
+    mismatch_target: str,
+) -> None:
+    """Verify prediction, analysis, and reliability endpoints enforce INTERFACE_SCHEMA_VERSION."""
+    base_runtime = get_scientific_runtime()
+
+    def _with_bad_version(obj: Any) -> Any:
+        if mismatch_target == "result":
+            return replace(obj, schema_version="2.0.0")
+        return replace(obj, metadata=replace(obj.metadata, schema_version="2.0.0"))
+
+    class _VersionMismatchEngine:
+        def predict(self, *args: Any, **kwargs: Any) -> Any:
+            return _with_bad_version(base_runtime.engine.predict(*args, **kwargs))
+
+        def predict_field(self, *args: Any, **kwargs: Any) -> Any:
+            return _with_bad_version(base_runtime.engine.predict_field(*args, **kwargs))
+
+        def analyze_thermal(self, *args: Any, **kwargs: Any) -> Any:
+            return _with_bad_version(base_runtime.engine.analyze_thermal(*args, **kwargs))
+
+        def assess_reliability(self, *args: Any, **kwargs: Any) -> Any:
+            return _with_bad_version(base_runtime.engine.assess_reliability(*args, **kwargs))
+
+    isolated_app = create_app()
+    isolated_app.dependency_overrides[get_db_session] = app.dependency_overrides[get_db_session]
+    isolated_app.dependency_overrides[get_scientific_runtime] = lambda: ScientificRuntime(
+        engine=_VersionMismatchEngine(),  # type: ignore[arg-type]
+        metadata=base_runtime.metadata,
+        conditions=base_runtime.conditions,
+        material=base_runtime.material,
+        reference_scales=base_runtime.reference_scales,
+    )
+    isolated_client = TestClient(isolated_app)
+
+    response = isolated_client.post(endpoint, json=payload)
+    assert response.status_code == 400
+    err = ErrorResponse.model_validate(response.json())
+    assert err.error_type == "SchemaVersionError"
+    assert "2.0.0" in err.detail
+
+    runs_list = PredictionRunListResponse.model_validate(client.get("/api/v1/runs").json())
+    assert runs_list.runs == []
