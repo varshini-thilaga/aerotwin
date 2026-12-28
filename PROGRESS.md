@@ -41,3 +41,18 @@
 ## Next Step
 
 - **M2: Numerical reference solver** — implement independent `float64` 2D Crank–Nicolson finite-difference solver in `backend/numerical/` with sparse linear algebra, ghost-node Neumann/Robin boundaries, corner treatment, $\alpha\Delta t/\Delta x^2$ oscillation warning, analytical/MMS/convergence-order/energy-balance verification tests, and saved grid-refinement figures/results.
+
+## P3 daily log
+- Added PointProbe: click a blade node, see temperature and uncertainty over time (Plotly)
+- Added nearest-node picking with unit tests (11 frontend tests passing)
+- Next: SensorMarkers and LayerPanel
+- Added sensor markers, sensor readout chips and a layer panel (placeholder sensor positions, 14 frontend tests passing)
+- Added reliability badge and uncertainty hotspot markers (placeholder thresholds, 21 frontend tests passing)
+- Added compare view (prediction, reference, error) with MAE, RMSE and max error; synthetic reference field in the fixture (25 frontend and 15 geometry tests passing)
+- Added anomaly panel: sensor readings vs model prediction and uncertainty, with explanations and red markers (placeholder thresholds, synthetic readings; 36 frontend and 17 geometry tests passing)
+- Added condition panel (T_gas, h_scale, ramp) with contract-shaped run request, and metrics panel for the model comparison table (placeholder values; 50 frontend and 18 geometry tests passing)
+- Added typed API client (runs, field, anomalies, placement) with schema version check; run button calls POST /runs when VITE_API_URL is set (62 frontend tests passing)
+- Added persistence window (3 steps) and a watching state to the anomaly check, so single noisy readings do not raise alarms (73 frontend tests passing)
+- Wrote demo script (walkthrough, screenshot list, troubleshooting) and updated the frontend README with the feature map and placeholder list
+- Polish: keyboard shortcuts for playback, error fallback when WebGL is unavailable, accessibility announcements and reduced-motion support (83 frontend tests passing)
+- Cleanup: removed stale untracked `.gitignore_backup` and `.gitignore_temp` files (already superseded by `.gitignore`)
