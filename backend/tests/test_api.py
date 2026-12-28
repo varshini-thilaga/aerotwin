@@ -1209,3 +1209,23 @@ def test_engine_endpoints_reject_incompatible_schema_version_and_skip_persist(
 
     runs_list = PredictionRunListResponse.model_validate(client.get("/api/v1/runs").json())
     assert runs_list.runs == []
+
+
+def test_openapi_uses_error_response_across_all_error_statuses() -> None:
+    """Verify all OpenAPI 4xx/5xx responses reference ErrorResponse."""
+    spec = client.get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    assert "ErrorResponse" in schemas
+    assert "HTTPValidationError" not in schemas
+
+    for route_path in ("/api/v1/sensors/batches", "/api/v1/runs"):
+        responses = spec["paths"][route_path]["get"]["responses"]
+        assert "422" in responses
+        assert "500" in responses
+
+    for path_item in spec["paths"].values():
+        for operation in path_item.values():
+            for status_code, response_spec in operation.get("responses", {}).items():
+                if status_code.startswith(("4", "5")):
+                    ref = response_spec["content"]["application/json"]["schema"]["$ref"]
+                    assert ref == "#/components/schemas/ErrorResponse"
