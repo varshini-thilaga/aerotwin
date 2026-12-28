@@ -122,6 +122,10 @@ DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
 )
 CORS_ORIGINS_ENV_VAR = "AEROTWIN_CORS_ORIGINS"
 PositiveResourceId = Annotated[int, Path(ge=1, description="Positive persisted record ID")]
+_LIST_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse},
+    500: {"model": ErrorResponse},
+}
 
 
 def get_cors_origins(cors_origins: Sequence[str] | None = None) -> list[str]:
@@ -496,6 +500,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
     @application.get(
         "/api/v1/sensors/batches",
         response_model=SensorBatchListResponse,
+        responses=_LIST_ERROR_RESPONSES,
         tags=["sensors"],
     )
     def list_sensor_batches(
@@ -558,6 +563,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
     @application.get(
         "/api/v1/runs",
         response_model=PredictionRunListResponse,
+        responses=_LIST_ERROR_RESPONSES,
         tags=["runs"],
     )
     def list_runs(
