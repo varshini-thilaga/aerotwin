@@ -225,33 +225,6 @@ class NormalEnvelope:
             eps_std=eps_std,
         )
 
-    @classmethod
-    def from_field_models(
-        cls,
-        models: Sequence[Any],
-        grid: Any,
-        conditions: Any,
-        material: Any,
-        *,
-        noise_std_K: float | NDArray[np.float64] = 0.0,
-        z_threshold: float | None = 3.0,
-        confidence_level: float | None = None,
-        ddof: int = 1,
-        eps_std: float = 1e-12,
-    ) -> NormalEnvelope:
-        """Evaluate AeroTwin ensemble models over a FieldGridSpec and build a NormalEnvelope."""
-        uq_level = 0.90 if confidence_level is None else float(confidence_level)
-        uq = EnsembleUQ(models, confidence_level=uq_level, ddof=ddof).predict_field(
-            grid, conditions, material
-        )
-        return cls.from_uncertainty_result(
-            uq,
-            noise_std_K=noise_std_K,
-            z_threshold=z_threshold,
-            confidence_level=confidence_level,
-            eps_std=eps_std,
-        )
-
     def normalized_residuals(self, observed_K: Any) -> NDArray[np.float64]:
         """Compute z-scores ``(T_obs - mean) / total_std``."""
         obs = _validate_finite_array(observed_K, "observed_K", self.mean_K.shape)
