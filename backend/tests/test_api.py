@@ -694,17 +694,53 @@ def test_sensor_batches_pagination_limit_and_offset() -> None:
         {"offset": -1},
         {"limit": "abc"},
         {"offset": "abc"},
+        {"source_format": "yaml"},
     ],
 )
 def test_sensor_batches_rejects_invalid_pagination_params(
     query_params: dict[str, int | str],
 ) -> None:
-    """Verify invalid limit and offset query parameters return HTTP 422."""
+    """Verify invalid limit, offset, and source_format query parameters return HTTP 422."""
     response = client.get("/api/v1/sensors/batches", params=query_params)
     assert response.status_code == 422
     err = ErrorResponse.model_validate(response.json())
     assert err.error_type == "RequestValidationError"
     assert err.detail
+
+
+def test_sensor_batches_filter_by_source_format() -> None:
+    """Verify GET /api/v1/sensors/batches filters persisted batches by source_format."""
+    csv_res = client.post(
+        "/api/v1/sensors/ingest/csv",
+        json={
+            "csv_content": "x_m,y_m,t_s,temperature_K\n0.005,0.002,2.0,320.0\n",
+            "label": "csv_filter_item",
+        },
+    )
+    assert csv_res.status_code == 200
+    csv_id = SensorIngestionResponse.model_validate(csv_res.json()).batch_id
+
+    json_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "observations": [{"x_m": 0.010, "y_m": 0.005, "t_s": 5.0, "temperature_K": 410.0}],
+            "label": "json_filter_item",
+        },
+    )
+    assert json_res.status_code == 200
+    json_id = SensorIngestionResponse.model_validate(json_res.json()).batch_id
+
+    only_csv = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"source_format": "csv"}).json()
+    )
+    assert [item.batch_id for item in only_csv.batches] == [csv_id]
+    assert only_csv.batches[0].source_format == "csv"
+
+    only_json = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches", params={"source_format": "json"}).json()
+    )
+    assert [item.batch_id for item in only_json.batches] == [json_id]
+    assert only_json.batches[0].source_format == "json"
 
 
 def test_pointwise_predict_matches_dummy_engine() -> None:

@@ -9,24 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.models import PredictionRunRecord
+from backend.app.repository_utils import normalize_label, validate_pagination
 from backend.inference import FieldPredictionResult, PredictionResult, ValidationError
 from backend.physics import UNITS, MaterialProperties, ThermalConditions
 
 SUPPORTED_RUN_TYPES = frozenset({"field", "pointwise"})
-MAX_LABEL_LENGTH = 128
-
-
-def _normalize_label(label: str | None) -> str | None:
-    if label is None:
-        return None
-    if not isinstance(label, str):
-        raise ValidationError("label must be a string or None")
-    cleaned = label.strip()
-    if not cleaned:
-        return None
-    if len(cleaned) > MAX_LABEL_LENGTH:
-        raise ValidationError(f"label must not exceed {MAX_LABEL_LENGTH} characters")
-    return cleaned
 
 
 def save_prediction_run(
@@ -45,7 +32,7 @@ def save_prediction_run(
     else:
         raise ValidationError("result must be a PredictionResult or FieldPredictionResult instance")
 
-    cleaned_label = _normalize_label(label)
+    cleaned_label = normalize_label(label)
     record = PredictionRunRecord(
         run_type=run_type,
         label=cleaned_label,
@@ -80,10 +67,7 @@ def list_prediction_runs(
     run_type: str | None = None,
 ) -> list[PredictionRunRecord]:
     """List persisted prediction runs ordered from newest to oldest."""
-    if limit <= 0:
-        raise ValidationError("limit must be positive")
-    if offset < 0:
-        raise ValidationError("offset must be non-negative")
+    validate_pagination(limit, offset)
     if run_type is not None and run_type not in SUPPORTED_RUN_TYPES:
         raise ValidationError(
             f"Unsupported run_type {run_type!r}; expected one of {sorted(SUPPORTED_RUN_TYPES)}"

@@ -507,9 +507,12 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
         db: Annotated[Session, Depends(get_db_session)],
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
+        source_format: Annotated[Literal["csv", "json"] | None, Query()] = None,
     ) -> dict[str, object]:
         """List persisted sensor observation batches ordered from newest to oldest."""
-        records = list_sensor_batch_records(db, limit=limit, offset=offset)
+        records = list_sensor_batch_records(
+            db, limit=limit, offset=offset, source_format=source_format
+        )
         return {
             "schema_version": INTERFACE_SCHEMA_VERSION,
             "batches": [batch_record_to_metadata_dict(record) for record in records],

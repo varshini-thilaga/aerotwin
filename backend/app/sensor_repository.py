@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.models import SensorBatchRecord, SensorObservationRow
+from backend.app.repository_utils import normalize_label, validate_pagination
 from backend.app.sensor_ingestion import summarize_observation_batch
 from backend.inference import INTERFACE_SCHEMA_VERSION, ObservationBatch, ValidationError
 from backend.physics import MaterialProperties, ThermalConditions
@@ -32,15 +33,15 @@ def save_observation_batch(
     label: str | None = None,
 ) -> SensorBatchRecord:
     """Persist a validated ObservationBatch and its SI rows inside one transaction."""
+    if not isinstance(batch, ObservationBatch):
+        raise ValidationError("batch must be an ObservationBatch instance")
     if source_format not in SUPPORTED_SOURCE_FORMATS:
         raise ValidationError(
             f"Unsupported source_format {source_format!r}; expected one of "
             f"{sorted(SUPPORTED_SOURCE_FORMATS)}"
         )
 
-    cleaned_label = label.strip() if isinstance(label, str) else None
-    if cleaned_label == "":
-        cleaned_label = None
+    cleaned_label = normalize_label(label)
 
     count = int(batch.temperature_K.size)
     rows = [
@@ -82,15 +83,19 @@ def list_sensor_batch_records(
     *,
     limit: int = 50,
     offset: int = 0,
+    source_format: str | None = None,
 ) -> list[SensorBatchRecord]:
     """List persisted SensorBatchRecord entries ordered from newest to oldest."""
-    if limit <= 0:
-        raise ValidationError("limit must be positive")
-    if offset < 0:
-        raise ValidationError("offset must be non-negative")
-    stmt = (
-        select(SensorBatchRecord).order_by(SensorBatchRecord.id.desc()).offset(offset).limit(limit)
-    )
+    validate_pagination(limit, offset)
+    if source_format is not None and source_format not in SUPPORTED_SOURCE_FORMATS:
+        raise ValidationError(
+            f"Unsupported source_format {source_format!r}; expected one of "
+            f"{sorted(SUPPORTED_SOURCE_FORMATS)}"
+        )
+    stmt = select(SensorBatchRecord)
+    if source_format is not None:
+        stmt = stmt.where(SensorBatchRecord.source_format == source_format)
+    stmt = stmt.order_by(SensorBatchRecord.id.desc()).offset(offset).limit(limit)
     return list(session.scalars(stmt).all())
 
 
