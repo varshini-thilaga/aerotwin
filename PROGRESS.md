@@ -56,3 +56,4 @@
 - Wrote demo script (walkthrough, screenshot list, troubleshooting) and updated the frontend README with the feature map and placeholder list
 - Polish: keyboard shortcuts for playback, error fallback when WebGL is unavailable, accessibility announcements and reduced-motion support (83 frontend tests passing)
 - Cleanup: removed stale untracked `.gitignore_backup` and `.gitignore_temp` files (already superseded by `.gitignore`)
+- Week 3 (P3): added error-vs-reference field layer, "Mask low reliability" fade toggle, Float32Array FrameBuffer preloading, localized red anomaly halos, reference curve in PointProbe, and SensorMarkers with recommended sensor placement (API POST /placement with local greedy-variance placeholder fallback; 93 frontend tests passing, strict tsc and Vite build green)

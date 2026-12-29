@@ -7,14 +7,17 @@ import type { BladeData } from "../types";
 
 interface Props {
   mesh: Pick<BladeData, "nodes" | "triangles" | "boundary_edges">;
-  values: number[];                 // [nn] per-vertex scalar
+  values: ArrayLike<number>;        // [nn] per-vertex scalar (supports Float32Array)
   range: [number, number];
   extruded: boolean;
   onPick?: (node: number) => void;   // called with the nearest node when the blade is clicked
   selected?: number | null;          // node to mark with a ring
   sensors?: { x: number; y: number; color?: number }[];  // sensor positions in metres (optional colour), drawn as markers
+  recommendedSensors?: { x: number; y: number }[];       // recommended sensor placements, drawn as violet diamonds
   showBoundaries?: boolean;          // draw boundary edges as lines
   flags?: { x: number; y: number }[];    // hotspot positions in metres, drawn as orange rings
+  anomalyRegions?: { x: number; y: number }[];  // localized anomaly highlight halos
+  mask?: boolean[];                  // true = low-reliability node faded toward neutral gray
 }
 
 const MM = 1000;                    // metres -> scene units (mm)
@@ -40,7 +43,9 @@ interface Scene3D {
   mesh?: THREE.Mesh;
   marker?: THREE.Mesh;
   sensorGroup?: THREE.Group;
+  recommendedGroup?: THREE.Group;
   flagGroup?: THREE.Group;
+  anomalyGroup?: THREE.Group;
   boundaryLines?: THREE.LineSegments;
   frontIndexCount: number;
   nn: number;
@@ -70,18 +75,44 @@ function buildGeometry(m: Props["mesh"]) {
   return { geometry: g, frontIndexCount: front.length, totalIndexCount: front.length + rest.length };
 }
 
-function paint(geometry: THREE.BufferGeometry, values: number[], range: [number, number]) {
+function paint(
+  geometry: THREE.BufferGeometry,
+  values: ArrayLike<number>,
+  range: [number, number],
+  mask?: boolean[],
+) {
   const nn = values.length;
   const attr = geometry.getAttribute("color") as THREE.BufferAttribute;
+  // Blend masked (low-reliability) nodes strongly toward neutral gray so unreliable zones visibly fade
+  const fade = 0.78;
+  const bg = 0.86;
   for (let i = 0; i < nn; i++) {
-    const [r, g, b] = colorAt(values[i]!, range[0], range[1]);
+    let [r, g, b] = colorAt(values[i]!, range[0], range[1]);
+    if (mask?.[i]) {
+      r = r * (1 - fade) + bg * fade;
+      g = g * (1 - fade) + bg * fade;
+      b = b * (1 - fade) + bg * fade;
+    }
     attr.setXYZ(i, r, g, b);
     attr.setXYZ(nn + i, r, g, b);
   }
   attr.needsUpdate = true;
 }
 
-export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null, sensors = NO_SENSORS, showBoundaries = false, flags = NO_SENSORS }: Props) {
+export default function BladeViewer({
+  mesh,
+  values,
+  range,
+  extruded,
+  onPick,
+  selected = null,
+  sensors = NO_SENSORS,
+  recommendedSensors = NO_SENSORS,
+  showBoundaries = false,
+  flags = NO_SENSORS,
+  anomalyRegions = NO_SENSORS,
+  mask,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene3D | null>(null);
   const totalIdx = useRef(0);
@@ -152,11 +183,11 @@ export default function BladeViewer({ mesh, values, range, extruded, onPick, sel
     totalIdx.current = totalIndexCount;
   }, [mesh]);
 
-  // recolour when the field or range changes
+  // recolour when the field, range, or reliability mask changes
   useEffect(() => {
     const st = s.current;
-    if (st?.mesh && values.length === st.nn) paint(st.mesh.geometry, values, range);
-  }, [mesh, values, range]);
+    if (st?.mesh && values.length === st.nn) paint(st.mesh.geometry, values, range, mask);
+  }, [mesh, values, range, mask]);
 
   // extrusion toggle
   useEffect(() => {
@@ -264,6 +295,62 @@ export default function BladeViewer({ mesh, values, range, extruded, onPick, sel
     st.scene.add(group);
     st.flagGroup = group;
   }, [flags]);
+
+  // recommended sensor placements (violet diamonds)
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.recommendedGroup) {
+      st.scene.remove(st.recommendedGroup);
+      disposeObject(st.recommendedGroup);
+      st.recommendedGroup = undefined;
+    }
+    if (recommendedSensors.length === 0) return;
+    const group = new THREE.Group();
+    for (const { x, y } of recommendedSensors) {
+      const rim = new THREE.Mesh(
+        new THREE.CircleGeometry(1.9, 4),
+        new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
+      );
+      const fill = new THREE.Mesh(
+        new THREE.CircleGeometry(1.4, 4),
+        new THREE.MeshBasicMaterial({ color: 0x7c3aed, side: THREE.DoubleSide }),
+      );
+      rim.position.set(x * MM, y * MM, 0.42);
+      fill.position.set(x * MM, y * MM, 0.45);
+      group.add(rim, fill);
+    }
+    st.scene.add(group);
+    st.recommendedGroup = group;
+  }, [recommendedSensors]);
+
+  // localized anomaly region highlights (translucent red halo)
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    if (st.anomalyGroup) {
+      st.scene.remove(st.anomalyGroup);
+      disposeObject(st.anomalyGroup);
+      st.anomalyGroup = undefined;
+    }
+    if (anomalyRegions.length === 0) return;
+    const group = new THREE.Group();
+    for (const { x, y } of anomalyRegions) {
+      const halo = new THREE.Mesh(
+        new THREE.CircleGeometry(4.2, 32),
+        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.25, side: THREE.DoubleSide }),
+      );
+      const border = new THREE.Mesh(
+        new THREE.RingGeometry(4.0, 4.4, 32),
+        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+      );
+      halo.position.set(x * MM, y * MM, 0.22);
+      border.position.set(x * MM, y * MM, 0.24);
+      group.add(halo, border);
+    }
+    st.scene.add(group);
+    st.anomalyGroup = group;
+  }, [anomalyRegions]);
 
   // boundary edge lines
   useEffect(() => {

@@ -9,14 +9,16 @@ import MetricsPanel from "./components/MetricsPanel";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
-import SensorReadout from "./components/SensorReadout";
+import SensorMarkers from "./components/SensorMarkers";
 import TimeSlider from "./components/TimeSlider";
 import { ApiError, createClient } from "./api/client";
 import { API_URL, apiEnabled } from "./api/config";
 import { DEFAULT_CONDITION, buildRunRequest, clampCondition, type OperatingCondition, type RunRequest } from "./api/condition";
+import { FrameBuffer, buildErrorBuffer } from "./frameBuffer";
 import type { MetricsPayload } from "./metricsTable";
 import { detectAnomalies, firstAnomalyFrame } from "./anomalies";
-import { findHotspots, reliabilityLevel } from "./reliability";
+import { recommendLocalSensors, snapPlacements, type RecommendedSensor } from "./placement";
+import { findHotspots, lowReliabilityMask, reliabilityLevel } from "./reliability";
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer, ViewMode } from "./types";
 
@@ -30,12 +32,18 @@ export default function App() {
   const [layer, setLayer] = useState<Layer>("temperature");
   const [extruded, setExtruded] = useState(false);
   const [fixedRange, setFixedRange] = useState(true);
+  const [maskLowReliability, setMaskLowReliability] = useState(false);
   const [probe, setProbe] = useState<number | null>(null);
   const [view, setView] = useState<ViewMode>("single");
   const [metrics, setMetrics] = useState<MetricsPayload | null>(null);
   const [condition, setCondition] = useState<OperatingCondition>(DEFAULT_CONDITION);
   const [pendingRequest, setPendingRequest] = useState<RunRequest | null>(null);
   const [runStatus, setRunStatus] = useState<string | null>(null);
+  const [lastRunId, setLastRunId] = useState<string | null>(null);
+  const [placementK, setPlacementK] = useState(3);
+  const [recommended, setRecommended] = useState<RecommendedSensor[]>([]);
+  const [placementBusy, setPlacementBusy] = useState(false);
+  const [placementNote, setPlacementNote] = useState<string | null>(null);
   const client = useMemo(() => (apiEnabled ? createClient(API_URL) : null), []);
 
   const startRun = async (req: RunRequest) => {
@@ -47,12 +55,18 @@ export default function App() {
     setRunStatus("Sending run request…");
     try {
       const r = await client.createRun(req);
+      setLastRunId(r.run_id);
       setRunStatus(`Run ${r.run_id} is ${r.status}.`);
     } catch (e) {
       setRunStatus(e instanceof ApiError ? e.message : "Run request failed.");
     }
   };
-  const [overlays, setOverlays] = useState<Overlays>({ sensors: true, boundaries: false, hotspots: true });
+  const [overlays, setOverlays] = useState<Overlays>({
+    sensors: true,
+    boundaries: false,
+    hotspots: true,
+    recommended: true,
+  });
 
   useEffect(() => {
     fetch(FIXTURE_URL)
@@ -70,6 +84,15 @@ export default function App() {
 
   const current = useMemo(() => clampCondition(data?.condition ?? DEFAULT_CONDITION), [data]);
   useEffect(() => setCondition(current), [current]);
+
+  const buffers = useMemo(() => {
+    if (!data) return null;
+    const temperature = new FrameBuffer(data.temperature);
+    const std = new FrameBuffer(data.std);
+    const reference = data.reference ? new FrameBuffer(data.reference) : null;
+    const err = reference ? buildErrorBuffer(temperature, reference) : null;
+    return { temperature, std, reference, error: err };
+  }, [data]);
 
   const sensors = useMemo(
     () => (data ? snapSensors(data.nodes, data.sensors ?? PLACEHOLDER_SENSORS) : []),
@@ -96,24 +119,76 @@ export default function App() {
       return st === "anomaly" ? { ...s, color: 0xd64541 } : st === "watching" ? { ...s, color: 0xe0a030 } : s;
     });
   }, [overlays.sensors, sensors, anomalies]);
+  const anomalyRegions = useMemo(() => {
+    const byId = new Map(sensors.map((s) => [s.id, s] as const));
+    return anomalies
+      .filter((a) => a.status === "anomaly")
+      .map((a) => byId.get(a.id))
+      .filter((s): s is NonNullable<typeof s> => s != null)
+      .map((s) => ({ x: s.x, y: s.y }));
+  }, [sensors, anomalies]);
+
+  const runPlacement = async () => {
+    if (!data) return;
+    setPlacementBusy(true);
+    setPlacementNote(null);
+    try {
+      if (client && lastRunId) {
+        const apiRecs = await client.requestPlacement(lastRunId, placementK);
+        setRecommended(snapPlacements(data.nodes, apiRecs, "api"));
+        setPlacementNote(`Loaded ${apiRecs.length} recommendations from API run ${lastRunId}.`);
+      } else {
+        const localRecs = recommendLocalSensors(data.nodes, data.std, sensors, placementK);
+        setRecommended(localRecs);
+        setPlacementNote(
+          client
+            ? "Start a run first to query the API; showing local placeholder recommendations."
+            : "Backend offline; showing local greedy-variance placeholder recommendations.",
+        );
+      }
+    } catch (e) {
+      const localRecs = recommendLocalSensors(data.nodes, data.std, sensors, placementK);
+      setRecommended(localRecs);
+      const msg = e instanceof ApiError ? e.message : "Placement request failed";
+      setPlacementNote(`${msg}. Showing local placeholder recommendations instead.`);
+    } finally {
+      setPlacementBusy(false);
+    }
+  };
 
   const stdFrame = data ? data.std[frame] : undefined;
   const level = useMemo(() => (stdFrame ? reliabilityLevel(stdFrame) : "high"), [stdFrame]);
   const maxStd = useMemo(() => (stdFrame ? Math.max(...stdFrame) : 0), [stdFrame]);
   const hotspots = useMemo(() => (data && stdFrame ? findHotspots(data.nodes, stdFrame) : []), [data, stdFrame]);
   const flags = useMemo(() => (overlays.hotspots ? hotspots : []), [overlays.hotspots, hotspots]);
+  const reliabilityMask = useMemo(
+    () => (maskLowReliability && stdFrame ? lowReliabilityMask(stdFrame) : undefined),
+    [maskLowReliability, stdFrame],
+  );
 
-  const frames = data ? data[layer] : null;
+  const activeBuffer = useMemo(() => {
+    if (!buffers) return null;
+    if (layer === "error") return buffers.error ?? buffers.temperature;
+    return buffers[layer];
+  }, [buffers, layer]);
+
+  const currentValues = useMemo(() => activeBuffer?.getFrame(frame) ?? null, [activeBuffer, frame]);
+
   const range = useMemo<[number, number]>(() => {
-    if (!frames) return [0, 1];
-    return fixedRange ? rangeOf(frames) : rangeOf([frames[frame]!]);
-  }, [frames, frame, fixedRange]);
+    if (!activeBuffer || !currentValues) return [0, 1];
+    return fixedRange ? activeBuffer.range() : rangeOf([Array.from(currentValues)]);
+  }, [activeBuffer, currentValues, fixedRange]);
 
   const reference = data?.reference;
   const compare = view === "compare" && reference != null;
+  const unit = layer === "error" ? "K err" : "K";
+  const recMarkers = useMemo(
+    () => (overlays.recommended ? recommended.map((r) => ({ x: r.x, y: r.y })) : []),
+    [overlays.recommended, recommended],
+  );
 
   if (error) return <p className="state">{error}</p>;
-  if (!data || !frames) return <p className="state">Loading blade section…</p>;
+  if (!data || !currentValues) return <p className="state">Loading blade section…</p>;
 
   return (
     <main className="app">
@@ -130,14 +205,17 @@ export default function App() {
       ) : (
       <BladeViewer
         mesh={data}
-        values={frames[frame]!}
+        values={currentValues}
         range={range}
         extruded={extruded}
         onPick={setProbe}
         selected={probe}
         sensors={markers}
+        recommendedSensors={recMarkers}
         showBoundaries={overlays.boundaries}
         flags={flags}
+        anomalyRegions={anomalyRegions}
+        mask={reliabilityMask}
       />
       )}
       </ErrorBoundary>
@@ -151,18 +229,31 @@ export default function App() {
         onExtruded={setExtruded}
         fixedRange={fixedRange}
         onFixedRange={setFixedRange}
+        maskLowReliability={maskLowReliability}
+        onMaskLowReliability={setMaskLowReliability}
         view={view}
         onView={setView}
         canCompare={reference != null}
       />
 
       {!compare && overlays.sensors && (
-        <SensorReadout
+        <SensorMarkers
           sensors={sensors}
-          values={frames[frame]!}
-          unit="K"
+          recommended={recommended}
+          values={currentValues}
+          unit={unit}
           selected={probe}
           onSelect={setProbe}
+          showRecommended={overlays.recommended}
+          k={placementK}
+          onKChange={setPlacementK}
+          onRecommend={() => void runPlacement()}
+          onClearRecommended={() => {
+            setRecommended([]);
+            setPlacementNote(null);
+          }}
+          busy={placementBusy}
+          statusNote={placementNote}
         />
       )}
 
@@ -193,6 +284,7 @@ export default function App() {
           times={data.times}
           temperature={data.temperature.map((f) => f[probe]!)}
           std={data.std.map((f) => f[probe]!)}
+          reference={reference ? reference.map((f) => f[probe]!) : undefined}
           node={probe}
           x={data.nodes[probe]![0]}
           y={data.nodes[probe]![1]}
@@ -233,9 +325,9 @@ export default function App() {
       <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
 
       <footer className="legend">
-        <span>{range[0].toFixed(0)} K</span>
+        <span>{range[0].toFixed(0)} {unit}</span>
         <div className="bar" style={{ background: cssGradient() }} />
-        <span>{range[1].toFixed(0)} K</span>
+        <span>{range[1].toFixed(0)} {unit}</span>
       </footer>
     </main>
   );
