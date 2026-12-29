@@ -37,8 +37,14 @@ select, input[type="range"] { font: inherit; }
 .probe-title { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .probe-plot { height: 200px; }
 .sensors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sensor-markers { display: grid; gap: 8px; }
+.placement-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.placement-bar label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.placement-bar button { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.placement-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
 .chip { display: flex; align-items: baseline; gap: 8px; font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); cursor: pointer; }
-.chip.active { border-color: #2b7bd6; box-shadow: 0 0 0 1px #2b7bd6; }
+.chip-rec { border-color: #7c3aed; border-style: dashed; }
+.chip.active { border-color: #2b7bd6; border-style: solid; box-shadow: 0 0 0 1px #2b7bd6; }
 .chip-id { font-weight: 600; }
 .chip-label { color: var(--muted); }
 .chip-val { font-variant-numeric: tabular-nums; }

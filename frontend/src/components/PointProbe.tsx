@@ -5,6 +5,7 @@ interface Props {
   times: number[];            // seconds
   temperature: number[];      // K at the probed node, one per frame
   std: number[];              // K, same length
+  reference?: number[];       // K, optional reference (ground truth) at the probed node
   node: number;
   x: number;                  // metres
   y: number;                  // metres
@@ -16,7 +17,7 @@ function cssVar(name: string, fallback: string): string {
   return v || fallback;
 }
 
-export default function PointProbe({ times, temperature, std, node, x, y, currentTime }: Props) {
+export default function PointProbe({ times, temperature, std, reference, node, x, y, currentTime }: Props) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,14 +28,21 @@ export default function PointProbe({ times, temperature, std, node, x, y, curren
     const line = cssVar("--line", "#d5d9e0");
     const upper = temperature.map((t, i) => t + std[i]!);
     const lower = temperature.map((t, i) => t - std[i]!);
-    const data = [
+    const data: Record<string, unknown>[] = [
       { x: times, y: upper, mode: "lines", line: { width: 0 }, hoverinfo: "skip", showlegend: false },
       {
         x: times, y: lower, mode: "lines", line: { width: 0 }, fill: "tonexty",
         fillcolor: "rgba(43,123,214,0.18)", hoverinfo: "skip", name: "± std",
       },
-      { x: times, y: temperature, mode: "lines", line: { color: "#2b7bd6", width: 2 }, name: "Temperature" },
+      { x: times, y: temperature, mode: "lines", line: { color: "#2b7bd6", width: 2 }, name: "Prediction" },
     ];
+    if (reference && reference.length === times.length) {
+      data.push({
+        x: times, y: reference, mode: "lines",
+        line: { color: ink, width: 1.5, dash: "dash" },
+        name: "Reference",
+      });
+    }
     const layout = {
       margin: { l: 56, r: 12, t: 8, b: 40 },
       paper_bgcolor: "rgba(0,0,0,0)",
@@ -49,7 +57,7 @@ export default function PointProbe({ times, temperature, std, node, x, y, curren
       }],
     };
     void Plotly.react(el, data, layout, { displayModeBar: false, responsive: true });
-  }, [times, temperature, std, currentTime]);
+  }, [times, temperature, std, reference, currentTime]);
 
   useEffect(() => {
     const el = host.current;
