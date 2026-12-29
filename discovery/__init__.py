@@ -54,6 +54,13 @@ from discovery.inverse import (
     observations_from_sensor_dataset,
     problem_spec_from_dicts,
 )
+from discovery.sensor_placement import (
+    CoolingHole,
+    EnsembleSensorPlacer,
+    RecommendedSensor,
+    SensorPlacementResult,
+    recommend_sensors,
+)
 from discovery.uncertainty import (
     ConfidenceIntervalResult,
     EnsembleUncertaintyResult,
@@ -81,6 +88,8 @@ __all__ = [
     "CalibrationAnalyzer",
     "CalibrationSummary",
     "ConfidenceIntervalResult",
+    "CoolingHole",
+    "EnsembleSensorPlacer",
     "EnsembleUncertaintyResult",
     "EnsembleUQ",
     "FaultRegion",
@@ -93,8 +102,10 @@ __all__ = [
     "NormalEnvelope",
     "ObservationData",
     "ParameterEstimationOutput",
+    "RecommendedSensor",
     "ReliabilityDiagramData",
     "SensitivityResult",
+    "SensorPlacementResult",
     "ThermalProblemSpec",
     "UncertaintyCalibrationMetrics",
     "analyze_calibration",
@@ -123,5 +134,6 @@ __all__ = [
     "predict_ensemble_uncertainty",
     "problem_spec_from_dicts",
     "quantify_ensemble_uncertainty",
+    "recommend_sensors",
     "validate_ensemble_predictions",
 ]
