@@ -123,6 +123,18 @@ def test_save_json_batch_without_noise_and_list_pagination(
     reconstructed_first = to_observation_batch(loaded_first, conditions)
     assert reconstructed_first.noise_std_K is None
 
+    csv_batch = parse_sensor_csv(
+        "x_m,y_m,t_s,temperature_K\n0.01,0.005,6.0,360.0\n",
+        conditions,
+    )
+    saved_csv = save_observation_batch(db_session, csv_batch, source_format="csv", label="csv_only")
+
+    only_csv = list_sensor_batch_records(db_session, source_format="csv")
+    assert [item.id for item in only_csv] == [saved_csv.id]
+
+    only_json = list_sensor_batch_records(db_session, source_format="json")
+    assert [item.id for item in only_json] == [second.id, first.id]
+
 
 def test_cascade_delete_and_validation_errors(
     db_session: Session,
@@ -136,11 +148,19 @@ def test_cascade_delete_and_validation_errors(
     )
 
     with pytest.raises(ValidationError):
+        save_observation_batch(db_session, "not-a-batch", source_format="json")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
         save_observation_batch(db_session, batch, source_format="yaml")
+    with pytest.raises(ValidationError):
+        save_observation_batch(db_session, batch, source_format="json", label=123)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        save_observation_batch(db_session, batch, source_format="json", label="x" * 129)
     with pytest.raises(ValidationError):
         list_sensor_batch_records(db_session, limit=0)
     with pytest.raises(ValidationError):
         list_sensor_batch_records(db_session, offset=-1)
+    with pytest.raises(ValidationError):
+        list_sensor_batch_records(db_session, source_format="yaml")
 
     saved = save_observation_batch(db_session, batch, source_format="json")
     assert get_sensor_batch_record(db_session, 99999) is None
