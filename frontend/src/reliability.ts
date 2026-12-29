@@ -11,6 +11,25 @@ export function reliabilityLevel(std: number[], t = THRESHOLDS_K): Reliability {
   return "low";
 }
 
+/** Per-node reliability band using the same placeholder thresholds as the frame badge. */
+export function nodeReliability(std: ArrayLike<number>, t = THRESHOLDS_K): Reliability[] {
+  const out: Reliability[] = new Array(std.length);
+  for (let i = 0; i < std.length; i++) {
+    const v = std[i]!;
+    out[i] = v < t.high ? "high" : v < t.medium ? "medium" : "low";
+  }
+  return out;
+}
+
+/** Boolean mask where true marks a low-reliability (red) node to fade when masking is enabled. */
+export function lowReliabilityMask(std: ArrayLike<number>, t = THRESHOLDS_K): boolean[] {
+  const out: boolean[] = new Array(std.length);
+  for (let i = 0; i < std.length; i++) {
+    out[i] = std[i]! >= t.medium;
+  }
+  return out;
+}
+
 export interface Hotspot {
   node: number;
   x: number;       // metres

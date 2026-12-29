@@ -16,6 +16,6 @@ export interface BladeData {
   synthetic?: boolean;
 }
 
-export type Layer = "temperature" | "std";
+export type Layer = "temperature" | "std" | "error";
 
 export type ViewMode = "single" | "compare";
