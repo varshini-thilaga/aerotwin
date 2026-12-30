@@ -1,0 +1,1040 @@
+{
+  "metadata": {
+    "experiment_id": "E5",
+    "name": "closed_loop_sensor_placement",
+    "seed": 2026,
+    "git_hash": "1a8c179d42a1afce302560cc70825322e43189a1",
+    "python_version": "3.14.5",
+    "numpy_version": "2.4.0",
+    "scipy_version": "1.17.1",
+    "matplotlib_version": "3.10.8",
+    "device": "cpu",
+    "config_path": "experiments/configurations/e5_sensor_placement.yaml"
+  },
+  "config": {
+    "experiment_id": "E5",
+    "name": "closed_loop_sensor_placement",
+    "seed": 2026,
+    "domain": {
+      "Lx_m": 0.02,
+      "Ly_m": 0.01,
+      "nx": 41,
+      "ny": 21,
+      "t_eval_s": 12.0
+    },
+    "physics": {
+      "k_W_per_mK": 20.0,
+      "rho_kg_per_m3": 8200.0,
+      "cp_J_per_kgK": 500.0,
+      "T0_K": 300.0,
+      "T_gas_peak_K": 1400.0,
+      "tau_ramp_s": 20.0,
+      "h_top_W_per_m2K": 1000.0,
+      "h_cool_W_per_m2K": 500.0,
+      "T_cool_K": 300.0
+    },
+    "holes": [
+      {
+        "x_m": 0.006,
+        "y_m": 0.0045,
+        "radius_m": 0.0018
+      },
+      {
+        "x_m": 0.014,
+        "y_m": 0.0055,
+        "radius_m": 0.0018
+      }
+    ],
+    "constraints": {
+      "hole_clearance_m": 0.0008,
+      "wall_clearance_m": 0.0005,
+      "min_distance_m": 0.003
+    },
+    "experiment": {
+      "n_ensemble": 32,
+      "n_trials": 12,
+      "n_sensors": 8,
+      "noise_std_K": 0.5,
+      "strategies": [
+        "recommended",
+        "trace_reduction",
+        "top_variance",
+        "maximin",
+        "uniform_grid",
+        "random"
+      ]
+    }
+  },
+  "results": {
+    "strategies": [
+      "recommended",
+      "trace_reduction",
+      "top_variance",
+      "maximin",
+      "uniform_grid",
+      "random"
+    ],
+    "n_sensors": 8,
+    "n_trials": 12,
+    "noise_std_K": 0.5,
+    "min_distance_m": 0.003,
+    "hole_clearance_m": 0.0008,
+    "comparison_table": [
+      {
+        "strategy": "recommended",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 0.45188914687477394,
+        "rmse_after_std_K": 0.11335313442256979,
+        "rmse_reduction_pct": 98.22402282287824,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 0.36684409287149383,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 1.172767339009089,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 0.4744914375953995,
+        "variance_reduction_pct": 99.98613033719893,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.9138077085980516,
+        "min_hole_wall_clearance_m": 0.00102842712474619,
+        "min_inter_sensor_distance_m": 0.003201562118716424
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 0.6608211618188552,
+        "rmse_after_std_K": 0.21301005101749518,
+        "rmse_reduction_pct": 97.33197235581025,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 0.5223630225623962,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 1.7433050152237684,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 0.8118549346679362,
+        "variance_reduction_pct": 99.96277810676085,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.9257729775518847,
+        "min_hole_wall_clearance_m": 0.0008925824035672515,
+        "min_inter_sensor_distance_m": 0.0032015621187164245
+      },
+      {
+        "strategy": "top_variance",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 5.38914292579087,
+        "rmse_after_std_K": 2.653353440045282,
+        "rmse_reduction_pct": 80.99403035825931,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 3.2825120547570936,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 18.384561070136915,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 4.768545508816884,
+        "variance_reduction_pct": 98.62992928675779,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.8499576450656501,
+        "min_hole_wall_clearance_m": 0.001401562118716425,
+        "min_inter_sensor_distance_m": 0.002999999999999999
+      },
+      {
+        "strategy": "maximin",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 2.1364304329486603,
+        "rmse_after_std_K": 1.2631568796610513,
+        "rmse_reduction_pct": 92.87450787178854,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 1.5683576545277518,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 6.049459392709181,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 2.520280546213031,
+        "variance_reduction_pct": 99.58807824372803,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.886594663278272,
+        "min_hole_wall_clearance_m": 0.002231128874149275,
+        "min_inter_sensor_distance_m": 0.0051478150704935
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 4.066538797369701,
+        "rmse_after_std_K": 2.5272595566725906,
+        "rmse_reduction_pct": 83.03940660232085,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 2.357855338695441,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 14.624658759517175,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 5.460555772029459,
+        "variance_reduction_pct": 98.19137007152806,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.926620076238882,
+        "min_hole_wall_clearance_m": 0.0023231056256176603,
+        "min_inter_sensor_distance_m": 0.006000000000000001
+      },
+      {
+        "strategy": "random",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_K": 38.91162721410854,
+        "rmse_after_K": 2.6198915760687993,
+        "rmse_after_std_K": 1.9166138493302187,
+        "rmse_reduction_pct": 88.83211016853532,
+        "mae_before_K": 35.79717671134703,
+        "mae_after_K": 1.6482299874682724,
+        "max_error_before_K": 70.51642298115841,
+        "max_error_after_K": 9.322365052572152,
+        "rms_std_before_K": 41.752217345189656,
+        "rms_std_after_K": 2.770985470337699,
+        "variance_reduction_pct": 99.45224898759726,
+        "coverage_90_before": 0.8463574756459127,
+        "coverage_90_after": 0.873146971622194,
+        "min_hole_wall_clearance_m": 0.0008925824035672524,
+        "min_inter_sensor_distance_m": 0.002999999999999999
+      }
+    ],
+    "trajectory_table": [
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 13.6269043378537,
+        "rmse_std_K": 5.28838925294809,
+        "max_error_mean_K": 33.36226861901645,
+        "rms_std_mean_K": 16.97947728221232
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 10.136400714522711,
+        "rmse_std_K": 3.552560024452875,
+        "max_error_mean_K": 27.50508199324548,
+        "rms_std_mean_K": 12.835955853702417
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 8.201542232696365,
+        "rmse_std_K": 2.996515761874223,
+        "max_error_mean_K": 21.03283258971808,
+        "rms_std_mean_K": 10.636771666171937
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 7.652107210474821,
+        "rmse_std_K": 2.9344745050045353,
+        "max_error_mean_K": 19.159653947220832,
+        "rms_std_mean_K": 7.2129901782293935
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 6.497586420806353,
+        "rmse_std_K": 2.3485385716767224,
+        "max_error_mean_K": 16.32990129240761,
+        "rms_std_mean_K": 5.974564690137497
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 5.797245653502309,
+        "rmse_std_K": 2.6724204056882637,
+        "max_error_mean_K": 14.274569627457609,
+        "rms_std_mean_K": 4.958581724702918
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 3.0883321279045295,
+        "rmse_std_K": 2.4871881698138694,
+        "max_error_mean_K": 6.339181405269414,
+        "rms_std_mean_K": 3.3369255272418124
+      },
+      {
+        "strategy": "recommended",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 0.45188914687477394,
+        "rmse_std_K": 0.11335313442256979,
+        "max_error_mean_K": 1.172767339009089,
+        "rms_std_mean_K": 0.4744914375953995
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 11.588742035509988,
+        "rmse_std_K": 4.3907336167200395,
+        "max_error_mean_K": 30.782910037713545,
+        "rms_std_mean_K": 13.297097572380268
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 9.407043899620069,
+        "rmse_std_K": 3.167032651161189,
+        "max_error_mean_K": 27.625793280834202,
+        "rms_std_mean_K": 10.466092514580083
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 7.9331823536177986,
+        "rmse_std_K": 3.519591343519412,
+        "max_error_mean_K": 24.627655928662932,
+        "rms_std_mean_K": 8.148303679054722
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 6.632715878460384,
+        "rmse_std_K": 2.584699506248442,
+        "max_error_mean_K": 20.752662725287816,
+        "rms_std_mean_K": 6.089074677613344
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 5.540118850991508,
+        "rmse_std_K": 1.8504707414646182,
+        "max_error_mean_K": 18.330311428108285,
+        "rms_std_mean_K": 4.618118193434925
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 4.334808541115133,
+        "rmse_std_K": 1.6356961672066377,
+        "max_error_mean_K": 14.48466799681539,
+        "rms_std_mean_K": 3.2567626583879794
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 3.0638934821366846,
+        "rmse_std_K": 1.7379318012132667,
+        "max_error_mean_K": 10.151861013770334,
+        "rms_std_mean_K": 2.369570065006202
+      },
+      {
+        "strategy": "trace_reduction",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 0.6608211618188552,
+        "rmse_std_K": 0.21301005101749518,
+        "max_error_mean_K": 1.7433050152237684,
+        "rms_std_mean_K": 0.8118549346679362
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 13.6269043378537,
+        "rmse_std_K": 5.28838925294809,
+        "max_error_mean_K": 33.36226861901645,
+        "rms_std_mean_K": 16.97947728221232
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 11.964068039048335,
+        "rmse_std_K": 5.488299775112749,
+        "max_error_mean_K": 31.895775406403732,
+        "rms_std_mean_K": 15.324093018081898
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 11.200275484054304,
+        "rmse_std_K": 6.055412351430657,
+        "max_error_mean_K": 29.159291196208756,
+        "rms_std_mean_K": 14.898308681068839
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 11.028717089284156,
+        "rmse_std_K": 7.168672483405001,
+        "max_error_mean_K": 27.23579055577738,
+        "rms_std_mean_K": 13.432155650225818
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 11.496468625256021,
+        "rmse_std_K": 6.435059859355898,
+        "max_error_mean_K": 28.501289106329356,
+        "rms_std_mean_K": 13.32274633037821
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 6.538090555050559,
+        "rmse_std_K": 3.39223980683874,
+        "max_error_mean_K": 21.255871048208146,
+        "rms_std_mean_K": 6.935351970299702
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 5.977872148471434,
+        "rmse_std_K": 2.730914978751162,
+        "max_error_mean_K": 19.782615711891356,
+        "rms_std_mean_K": 5.786313897107617
+      },
+      {
+        "strategy": "top_variance",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 5.38914292579087,
+        "rmse_std_K": 2.653353440045282,
+        "max_error_mean_K": 18.384561070136915,
+        "rms_std_mean_K": 4.768545508816884
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 19.960341134159968,
+        "rmse_std_K": 10.302946390800907,
+        "max_error_mean_K": 45.06891104807073,
+        "rms_std_mean_K": 21.578428464782757
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 15.49088094656635,
+        "rmse_std_K": 6.49710024966426,
+        "max_error_mean_K": 39.81462360809727,
+        "rms_std_mean_K": 15.87634865821195
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 15.129178596541976,
+        "rmse_std_K": 6.98278090410601,
+        "max_error_mean_K": 39.047925470269455,
+        "rms_std_mean_K": 15.516548966613529
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 9.169453097733703,
+        "rmse_std_K": 3.4692267423551857,
+        "max_error_mean_K": 27.089268897186837,
+        "rms_std_mean_K": 9.091447062992277
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 6.3342142118400835,
+        "rmse_std_K": 2.263107712417467,
+        "max_error_mean_K": 19.678819655890234,
+        "rms_std_mean_K": 5.786008597529382
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 4.671709457945721,
+        "rmse_std_K": 2.164651106667967,
+        "max_error_mean_K": 14.455965245917687,
+        "rms_std_mean_K": 4.431808515374434
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 3.7852942885001433,
+        "rmse_std_K": 2.0792655726768876,
+        "max_error_mean_K": 11.225943645509062,
+        "rms_std_mean_K": 3.759123302346443
+      },
+      {
+        "strategy": "maximin",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 2.1364304329486603,
+        "rmse_std_K": 1.2631568796610513,
+        "max_error_mean_K": 6.049459392709181,
+        "rms_std_mean_K": 2.520280546213031
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 15.472542953606691,
+        "rmse_std_K": 6.138113031611984,
+        "max_error_mean_K": 40.20623715409841,
+        "rms_std_mean_K": 17.633238448112877
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 13.97019767910007,
+        "rmse_std_K": 6.209370342523346,
+        "max_error_mean_K": 38.101679467431374,
+        "rms_std_mean_K": 16.997090924202247
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 14.170759147220018,
+        "rmse_std_K": 7.648025399533195,
+        "max_error_mean_K": 39.137140510872015,
+        "rms_std_mean_K": 16.54041808133906
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 13.915418983008593,
+        "rmse_std_K": 7.890782699559691,
+        "max_error_mean_K": 38.729267199715416,
+        "rms_std_mean_K": 16.235093212619923
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 8.681957272688688,
+        "rmse_std_K": 4.990986533280222,
+        "max_error_mean_K": 27.64629332214571,
+        "rms_std_mean_K": 9.072829920967944
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 7.938756477135802,
+        "rmse_std_K": 4.310229069103532,
+        "max_error_mean_K": 26.503289935289512,
+        "rms_std_mean_K": 7.478546143893197
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 4.677853613145355,
+        "rmse_std_K": 2.9623845323652898,
+        "max_error_mean_K": 15.710047566832449,
+        "rms_std_mean_K": 5.867278429472614
+      },
+      {
+        "strategy": "uniform_grid",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 4.066538797369701,
+        "rmse_std_K": 2.5272595566725906,
+        "max_error_mean_K": 14.624658759517175,
+        "rms_std_mean_K": 5.460555772029459
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 0,
+        "rmse_mean_K": 38.91162721410855,
+        "rmse_std_K": 28.75971443317889,
+        "max_error_mean_K": 70.51642298115839,
+        "rms_std_mean_K": 41.752217345189656
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 1,
+        "rmse_mean_K": 17.034712887476573,
+        "rmse_std_K": 7.90581238913069,
+        "max_error_mean_K": 39.63024423848162,
+        "rms_std_mean_K": 17.251207816541815
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 2,
+        "rmse_mean_K": 12.053506183341142,
+        "rmse_std_K": 5.786769343816067,
+        "max_error_mean_K": 31.11704875178518,
+        "rms_std_mean_K": 12.67978292814636
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 3,
+        "rmse_mean_K": 11.233319237820652,
+        "rmse_std_K": 5.680889053072715,
+        "max_error_mean_K": 30.78002608727054,
+        "rms_std_mean_K": 11.261538226834086
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 4,
+        "rmse_mean_K": 8.71027294634243,
+        "rmse_std_K": 3.7056361705740306,
+        "max_error_mean_K": 28.410164666316064,
+        "rms_std_mean_K": 8.961916813535243
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 5,
+        "rmse_mean_K": 7.936802680097962,
+        "rmse_std_K": 3.7401679949218347,
+        "max_error_mean_K": 27.077756289226897,
+        "rms_std_mean_K": 7.708081613089452
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 6,
+        "rmse_mean_K": 5.968028475958623,
+        "rmse_std_K": 2.4607114919079542,
+        "max_error_mean_K": 20.338594516766165,
+        "rms_std_mean_K": 5.76687038492721
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 7,
+        "rmse_mean_K": 2.986705255057917,
+        "rmse_std_K": 2.0254413215443687,
+        "max_error_mean_K": 10.670704890923565,
+        "rms_std_mean_K": 4.045838032380693
+      },
+      {
+        "strategy": "random",
+        "n_sensors_active": 8,
+        "rmse_mean_K": 2.6198915760687993,
+        "rmse_std_K": 1.9166138493302187,
+        "max_error_mean_K": 9.322365052572152,
+        "rms_std_mean_K": 2.770985470337699
+      }
+    ],
+    "summaries": {
+      "recommended": {
+        "strategy": "recommended",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 0.45188914687477394,
+        "rmse_after_std_K": 0.11335313442256979,
+        "rmse_reduction_pct_mean": 98.22402282287824,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 0.36684409287149383,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 1.172767339009089,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 0.4744914375953995,
+        "variance_reduction_pct_mean": 99.98613033719893,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.9138077085980516,
+        "min_hole_wall_clearance_m": 0.00102842712474619,
+        "min_inter_sensor_distance_m": 0.003201562118716424,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          13.6269043378537,
+          10.136400714522711,
+          8.201542232696365,
+          7.652107210474821,
+          6.497586420806353,
+          5.797245653502309,
+          3.0883321279045295,
+          0.45188914687477394
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          5.28838925294809,
+          3.552560024452875,
+          2.996515761874223,
+          2.9344745050045353,
+          2.3485385716767224,
+          2.6724204056882637,
+          2.4871881698138694,
+          0.11335313442256979
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          33.36226861901645,
+          27.50508199324548,
+          21.03283258971808,
+          19.159653947220832,
+          16.32990129240761,
+          14.274569627457609,
+          6.339181405269414,
+          1.172767339009089
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          16.97947728221232,
+          12.835955853702417,
+          10.636771666171937,
+          7.2129901782293935,
+          5.974564690137497,
+          4.958581724702918,
+          3.3369255272418124,
+          0.4744914375953995
+        ]
+      },
+      "trace_reduction": {
+        "strategy": "trace_reduction",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 0.6608211618188552,
+        "rmse_after_std_K": 0.21301005101749518,
+        "rmse_reduction_pct_mean": 97.33197235581025,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 0.5223630225623962,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 1.7433050152237684,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 0.8118549346679362,
+        "variance_reduction_pct_mean": 99.96277810676085,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.9257729775518847,
+        "min_hole_wall_clearance_m": 0.0008925824035672515,
+        "min_inter_sensor_distance_m": 0.0032015621187164245,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          11.588742035509988,
+          9.407043899620069,
+          7.9331823536177986,
+          6.632715878460384,
+          5.540118850991508,
+          4.334808541115133,
+          3.0638934821366846,
+          0.6608211618188552
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          4.3907336167200395,
+          3.167032651161189,
+          3.519591343519412,
+          2.584699506248442,
+          1.8504707414646182,
+          1.6356961672066377,
+          1.7379318012132667,
+          0.21301005101749518
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          30.782910037713545,
+          27.625793280834202,
+          24.627655928662932,
+          20.752662725287816,
+          18.330311428108285,
+          14.48466799681539,
+          10.151861013770334,
+          1.7433050152237684
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          13.297097572380268,
+          10.466092514580083,
+          8.148303679054722,
+          6.089074677613344,
+          4.618118193434925,
+          3.2567626583879794,
+          2.369570065006202,
+          0.8118549346679362
+        ]
+      },
+      "top_variance": {
+        "strategy": "top_variance",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 5.38914292579087,
+        "rmse_after_std_K": 2.653353440045282,
+        "rmse_reduction_pct_mean": 80.99403035825931,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 3.2825120547570936,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 18.384561070136915,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 4.768545508816884,
+        "variance_reduction_pct_mean": 98.62992928675779,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.8499576450656501,
+        "min_hole_wall_clearance_m": 0.001401562118716425,
+        "min_inter_sensor_distance_m": 0.002999999999999999,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          13.6269043378537,
+          11.964068039048335,
+          11.200275484054304,
+          11.028717089284156,
+          11.496468625256021,
+          6.538090555050559,
+          5.977872148471434,
+          5.38914292579087
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          5.28838925294809,
+          5.488299775112749,
+          6.055412351430657,
+          7.168672483405001,
+          6.435059859355898,
+          3.39223980683874,
+          2.730914978751162,
+          2.653353440045282
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          33.36226861901645,
+          31.895775406403732,
+          29.159291196208756,
+          27.23579055577738,
+          28.501289106329356,
+          21.255871048208146,
+          19.782615711891356,
+          18.384561070136915
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          16.97947728221232,
+          15.324093018081898,
+          14.898308681068839,
+          13.432155650225818,
+          13.32274633037821,
+          6.935351970299702,
+          5.786313897107617,
+          4.768545508816884
+        ]
+      },
+      "maximin": {
+        "strategy": "maximin",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 2.1364304329486603,
+        "rmse_after_std_K": 1.2631568796610513,
+        "rmse_reduction_pct_mean": 92.87450787178854,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 1.5683576545277518,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 6.049459392709181,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 2.520280546213031,
+        "variance_reduction_pct_mean": 99.58807824372803,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.886594663278272,
+        "min_hole_wall_clearance_m": 0.002231128874149275,
+        "min_inter_sensor_distance_m": 0.0051478150704935,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          19.960341134159968,
+          15.49088094656635,
+          15.129178596541976,
+          9.169453097733703,
+          6.3342142118400835,
+          4.671709457945721,
+          3.7852942885001433,
+          2.1364304329486603
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          10.302946390800907,
+          6.49710024966426,
+          6.98278090410601,
+          3.4692267423551857,
+          2.263107712417467,
+          2.164651106667967,
+          2.0792655726768876,
+          1.2631568796610513
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          45.06891104807073,
+          39.81462360809727,
+          39.047925470269455,
+          27.089268897186837,
+          19.678819655890234,
+          14.455965245917687,
+          11.225943645509062,
+          6.049459392709181
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          21.578428464782757,
+          15.87634865821195,
+          15.516548966613529,
+          9.091447062992277,
+          5.786008597529382,
+          4.431808515374434,
+          3.759123302346443,
+          2.520280546213031
+        ]
+      },
+      "uniform_grid": {
+        "strategy": "uniform_grid",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 4.066538797369701,
+        "rmse_after_std_K": 2.5272595566725906,
+        "rmse_reduction_pct_mean": 83.03940660232085,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 2.357855338695441,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 14.624658759517175,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 5.460555772029459,
+        "variance_reduction_pct_mean": 98.19137007152806,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.926620076238882,
+        "min_hole_wall_clearance_m": 0.0023231056256176603,
+        "min_inter_sensor_distance_m": 0.006000000000000001,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          15.472542953606691,
+          13.97019767910007,
+          14.170759147220018,
+          13.915418983008593,
+          8.681957272688688,
+          7.938756477135802,
+          4.677853613145355,
+          4.066538797369701
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          6.138113031611984,
+          6.209370342523346,
+          7.648025399533195,
+          7.890782699559691,
+          4.990986533280222,
+          4.310229069103532,
+          2.9623845323652898,
+          2.5272595566725906
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          40.20623715409841,
+          38.101679467431374,
+          39.137140510872015,
+          38.729267199715416,
+          27.64629332214571,
+          26.503289935289512,
+          15.710047566832449,
+          14.624658759517175
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          17.633238448112877,
+          16.997090924202247,
+          16.54041808133906,
+          16.235093212619923,
+          9.072829920967944,
+          7.478546143893197,
+          5.867278429472614,
+          5.460555772029459
+        ]
+      },
+      "random": {
+        "strategy": "random",
+        "n_trials": 12,
+        "n_sensors": 8,
+        "rmse_before_mean_K": 38.91162721410854,
+        "rmse_after_mean_K": 2.6198915760687993,
+        "rmse_after_std_K": 1.9166138493302187,
+        "rmse_reduction_pct_mean": 88.83211016853532,
+        "mae_before_mean_K": 35.79717671134703,
+        "mae_after_mean_K": 1.6482299874682724,
+        "max_error_before_mean_K": 70.51642298115841,
+        "max_error_after_mean_K": 9.322365052572152,
+        "rms_std_before_mean_K": 41.752217345189656,
+        "rms_std_after_mean_K": 2.770985470337699,
+        "variance_reduction_pct_mean": 99.45224898759726,
+        "coverage_90_before_mean": 0.8463574756459127,
+        "coverage_90_after_mean": 0.873146971622194,
+        "min_hole_wall_clearance_m": 0.0008925824035672524,
+        "min_inter_sensor_distance_m": 0.002999999999999999,
+        "mean_rmse_trajectory_K": [
+          38.91162721410855,
+          17.034712887476573,
+          12.053506183341142,
+          11.233319237820652,
+          8.71027294634243,
+          7.936802680097962,
+          5.968028475958623,
+          2.986705255057917,
+          2.6198915760687993
+        ],
+        "std_rmse_trajectory_K": [
+          28.75971443317889,
+          7.90581238913069,
+          5.786769343816067,
+          5.680889053072715,
+          3.7056361705740306,
+          3.7401679949218347,
+          2.4607114919079542,
+          2.0254413215443687,
+          1.9166138493302187
+        ],
+        "mean_max_error_trajectory_K": [
+          70.51642298115839,
+          39.63024423848162,
+          31.11704875178518,
+          30.78002608727054,
+          28.410164666316064,
+          27.077756289226897,
+          20.338594516766165,
+          10.670704890923565,
+          9.322365052572152
+        ],
+        "mean_rms_std_trajectory_K": [
+          41.752217345189656,
+          17.251207816541815,
+          12.67978292814636,
+          11.261538226834086,
+          8.961916813535243,
+          7.708081613089452,
+          5.76687038492721,
+          4.045838032380693,
+          2.770985470337699
+        ]
+      }
+    },
+    "units": {
+      "coordinates": "m",
+      "error": "K",
+      "std": "K",
+      "coverage": "1"
+    }
+  },
+  "artifacts": {
+    "comparison_csv": "experiments/results/e5_strategy_comparison.csv",
+    "trajectory_csv": "experiments/results/e5_sensor_trajectory.csv",
+    "figures": [
+      "experiments/figures/e5_closed_loop_error_convergence.png",
+      "experiments/figures/e5_sensor_layouts_and_variance_map.png",
+      "experiments/figures/e5_before_after_error_comparison.png"
+    ]
+  }
+}

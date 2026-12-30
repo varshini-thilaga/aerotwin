@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,7 +14,11 @@ from discovery.sensor_placement import (
     CoolingHole,
     EnsembleSensorPlacer,
     SensorPlacementResult,
+    assimilate_sensor_observations,
+    evaluate_closed_loop_placement,
     recommend_sensors,
+    run_closed_loop_sensor_experiment,
+    select_baseline_sensors,
 )
 
 
@@ -319,3 +324,139 @@ def test_ensemble_sensor_placer_field_model_integration_and_validation() -> None
         allow_partial=True,
     )
     assert len(partial.sensors) < 4
+
+
+def test_assimilate_sensor_observations_matches_batch_kalman_and_reduces_error() -> None:
+    """Sequential Kalman assimilation matches exact batch posterior mean and covariance."""
+    rng = np.random.default_rng(101)
+    gx = np.linspace(0.0, 0.02, 13, dtype=np.float64)
+    gy = np.linspace(0.0, 0.01, 7, dtype=np.float64)
+    yy, xx = np.meshgrid(gy, gx, indexing="ij")
+
+    modes = np.stack(
+        [
+            18.0 * np.exp(-((xx - 0.005) ** 2 + (yy - 0.007) ** 2) / (2 * 0.004**2)),
+            15.0 * np.exp(-((xx - 0.015) ** 2 + (yy - 0.003) ** 2) / (2 * 0.004**2)),
+            12.0 * np.cos(np.pi * xx / 0.02) * np.sin(np.pi * yy / 0.01),
+        ],
+        axis=0,
+    )
+    coeffs = rng.normal(size=(24, 3))
+    coeffs -= coeffs.mean(axis=0, keepdims=True)
+    prior_ens = 450.0 + np.einsum("km,mij->kij", coeffs, modes)
+    truth_field = 450.0 + 1.8 * modes[0] - 1.4 * modes[1] + 0.9 * modes[2]
+
+    rec = recommend_sensors(prior_ens, gx, gy, n_sensors=4, noise_std_K=0.25, min_distance_m=0.003)
+    obs = truth_field.ravel()[rec.selected_indices]
+    assim = assimilate_sensor_observations(prior_ens, rec.selected_indices, obs, noise_std_K=0.25)
+
+    prior_rmse = float(np.sqrt(np.mean((assim.prior_mean_K - truth_field) ** 2)))
+    post_rmse = float(np.sqrt(np.mean((assim.posterior_mean_K - truth_field) ** 2)))
+    assert post_rmse < 0.25 * prior_rmse
+    assert float(np.mean(assim.posterior_variance_K2)) < float(np.mean(assim.prior_variance_K2))
+
+    # Cross-check against exact batch Gaussian conditioning formula
+    n_pts = xx.size
+    flat_ens = prior_ens.reshape(24, n_pts)
+    centered = flat_ens - flat_ens.mean(axis=0, keepdims=True)
+    cov0 = (centered.T @ centered) / 23.0
+    idx = rec.selected_indices
+    k_mat = cov0[:, idx]
+    s_mat = cov0[np.ix_(idx, idx)] + (0.25**2) * np.eye(idx.size)
+    prior_mean_flat = flat_ens.mean(axis=0)
+    expected_mean = prior_mean_flat + k_mat @ np.linalg.solve(s_mat, obs - prior_mean_flat[idx])
+    np.testing.assert_allclose(assim.posterior_mean_K.ravel(), expected_mean, atol=1e-10)
+
+
+def test_closed_loop_e5_comparison_and_script_outputs(tmp_path: Path) -> None:
+    """E5 recommended sensors outperform random & geometric baselines and write outputs."""
+    gx = np.linspace(0.0, 0.02, 21, dtype=np.float64)
+    gy = np.linspace(0.0, 0.01, 11, dtype=np.float64)
+    yy, xx = np.meshgrid(gy, gx, indexing="ij")
+    holes = [CoolingHole(0.006, 0.005, 0.0018), CoolingHole(0.014, 0.005, 0.0018)]
+
+    modes = np.stack(
+        [
+            24.0 * np.exp(-((xx - 0.0025) ** 2 + (yy - 0.008) ** 2) / (2 * 0.0025**2)),
+            22.0 * np.exp(-((xx - 0.0100) ** 2 + (yy - 0.002) ** 2) / (2 * 0.0025**2)),
+            20.0 * np.exp(-((xx - 0.0175) ** 2 + (yy - 0.008) ** 2) / (2 * 0.0025**2)),
+            16.0 * np.exp(-((xx - 0.0100) ** 2 + (yy - 0.0085) ** 2) / (2 * 0.0025**2)),
+        ],
+        axis=0,
+    )
+    rng = np.random.default_rng(77)
+    ens_c = rng.normal(size=(28, 4))
+    ens_c -= ens_c.mean(axis=0, keepdims=True)
+    prior_ens = 500.0 + np.einsum("km,mij->kij", ens_c, modes)
+    truth_fields = 500.0 + np.einsum("tm,mij->tij", rng.normal(size=(6, 4)), modes)
+
+    # Check individual baseline selector validation & spacing
+    rand_res = select_baseline_sensors(
+        prior_ens,
+        gx,
+        gy,
+        strategy="random",
+        n_sensors=4,
+        holes=holes,
+        hole_clearance_m=0.0008,
+        min_distance_m=0.003,
+        seed=5,
+    )
+    assert len(rand_res.sensors) == 4
+    with pytest.raises(ValueError, match="Unsupported baseline strategy"):
+        select_baseline_sensors(prior_ens, gx, gy, strategy="unknown")
+
+    single = evaluate_closed_loop_placement(
+        prior_ens,
+        truth_fields[0],
+        gx,
+        gy,
+        strategy="recommended",
+        n_sensors=4,
+        holes=holes,
+        hole_clearance_m=0.0008,
+        min_distance_m=0.003,
+        noise_std_K=0.25,
+        seed=1,
+    )
+    assert single.rmse_after_K < single.rmse_before_K
+    assert single.rms_std_after_K < single.rms_std_before_K
+    assert len(single.steps) == 5
+
+    e5 = run_closed_loop_sensor_experiment(
+        prior_ens,
+        truth_fields,
+        gx,
+        gy,
+        strategies=("recommended", "top_variance", "maximin", "uniform_grid", "random"),
+        n_sensors=4,
+        holes=holes,
+        hole_clearance_m=0.0008,
+        min_distance_m=0.003,
+        noise_std_K=0.25,
+        base_seed=200,
+    )
+    assert e5.summaries["recommended"].rmse_after_mean_K < e5.summaries["random"].rmse_after_mean_K
+    assert (
+        e5.summaries["recommended"].rmse_after_mean_K
+        <= e5.summaries["top_variance"].rmse_after_mean_K + 1e-6
+    )
+    assert (
+        e5.summaries["recommended"].variance_reduction_pct_mean
+        > e5.summaries["random"].variance_reduction_pct_mean
+    )
+
+    # End-to-end check on experiments/run_e5_sensor_placement.py using tmp_path
+    from experiments.run_e5_sensor_placement import run_e5_experiment
+
+    out = run_e5_experiment(
+        results_dir=tmp_path / "results",
+        figures_dir=tmp_path / "figures",
+        generate_plots=True,
+    )
+    assert Path(out["summary_json"]).exists()
+    assert Path(out["comparison_csv"]).exists()
+    assert Path(out["trajectory_csv"]).exists()
+    assert len(out["figures"]) == 3
+    for fig_path in out["figures"]:
+        assert Path(fig_path).exists() and Path(fig_path).stat().st_size > 1000

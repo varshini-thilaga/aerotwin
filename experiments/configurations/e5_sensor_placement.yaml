@@ -1,0 +1,51 @@
+# Experiment E5: Closed-Loop Thermal Sensor Placement Configuration
+# Evaluates greedy covariance-reduction sensor selection against baseline and
+# random placement strategies on an AeroTwin 2D cooled turbine-section grid.
+
+experiment_id: "E5"
+name: "closed_loop_sensor_placement"
+seed: 2026
+
+domain:
+  Lx_m: 0.02
+  Ly_m: 0.01
+  nx: 41
+  ny: 21
+  t_eval_s: 12.0
+
+physics:
+  k_W_per_mK: 20.0
+  rho_kg_per_m3: 8200.0
+  cp_J_per_kgK: 500.0
+  T0_K: 300.0
+  T_gas_peak_K: 1400.0
+  tau_ramp_s: 20.0
+  h_top_W_per_m2K: 1000.0
+  h_cool_W_per_m2K: 500.0
+  T_cool_K: 300.0
+
+holes:
+  - x_m: 0.006
+    y_m: 0.0045
+    radius_m: 0.0018
+  - x_m: 0.014
+    y_m: 0.0055
+    radius_m: 0.0018
+
+constraints:
+  hole_clearance_m: 0.0008
+  wall_clearance_m: 0.0005
+  min_distance_m: 0.0030
+
+experiment:
+  n_ensemble: 32
+  n_trials: 12
+  n_sensors: 8
+  noise_std_K: 0.5
+  strategies:
+    - "recommended"
+    - "trace_reduction"
+    - "top_variance"
+    - "maximin"
+    - "uniform_grid"
+    - "random"
