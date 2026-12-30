@@ -43,10 +43,13 @@ def get_scientific_runtime() -> ScientificRuntime:
 
 
 def get_db_session() -> Iterator[Session]:
-    """Yield a SQLAlchemy database session and close it when the request finishes."""
+    """Yield a SQLAlchemy database session, rolling back on error before closing."""
     session_factory = get_session_factory()
     session = session_factory()
     try:
         yield session
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
