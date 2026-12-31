@@ -15,8 +15,8 @@ in an amber line at the top. Say this at the start so nobody mistakes the number
 | Time | Do | Say |
 | --- | --- | --- |
 | 0:00 | Show the full page | "This is the AeroTwin viewer for a cooled turbine blade section. It is a 2D section field, extruded for visualization. The amber line says the data is synthetic while the solver and models are being finished." |
-| 0:20 | Point at the blade, then tick **Extrude** | "The mesh has 509 nodes and 765 triangles, with a cooling-hole layout of four holes. Extrude turns the section into a thick solid for display only." Untick it. |
-| 0:40 | Tick **Boundary edges** | "Each boundary carries a tag: pressure side, suction side, leading edge, trailing edge and the four hole walls. The solver uses these tags for boundary conditions." Untick it. |
+| 0:20 | Point at the blade, then tick **Extrude** | "The mesh has 562 nodes and 831 triangles, with five cooling channels. Extrude turns the section into a thick solid for display only." Untick it. |
+| 0:40 | Tick **Boundary edges** | "Each boundary carries a tag: pressure side, suction side, leading edge, trailing edge and the five hole walls. The solver uses these tags for boundary conditions." Untick it. |
 | 1:00 | Press **Play** in the time slider, try 2x, then pause | "The colour shows temperature in Kelvin. The colour scale is fixed across time so frames stay comparable." |
 | 1:20 | Click a point on the blade | "Clicking any point shows its temperature history with the model's uncertainty band, and a dotted line for the current time." |
 | 1:40 | Point at the **reliability badge** in the header, then drag the slider to the end | "The badge summarises model uncertainty for the current frame. It gets less reliable as the run goes on, because uncertainty grows." |

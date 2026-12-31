@@ -7,17 +7,14 @@ import type { BladeData } from "../types";
 
 interface Props {
   mesh: Pick<BladeData, "nodes" | "triangles" | "boundary_edges">;
-  values: ArrayLike<number>;        // [nn] per-vertex scalar (supports Float32Array)
+  values: number[];                 // [nn] per-vertex scalar
   range: [number, number];
   extruded: boolean;
   onPick?: (node: number) => void;   // called with the nearest node when the blade is clicked
   selected?: number | null;          // node to mark with a ring
   sensors?: { x: number; y: number; color?: number }[];  // sensor positions in metres (optional colour), drawn as markers
-  recommendedSensors?: { x: number; y: number }[];       // recommended sensor placements, drawn as violet diamonds
   showBoundaries?: boolean;          // draw boundary edges as lines
   flags?: { x: number; y: number }[];    // hotspot positions in metres, drawn as orange rings
-  anomalyRegions?: { x: number; y: number }[];  // localized anomaly highlight halos
-  mask?: boolean[];                  // true = low-reliability node faded toward neutral gray
 }
 
 const MM = 1000;                    // metres -> scene units (mm)
@@ -43,9 +40,7 @@ interface Scene3D {
   mesh?: THREE.Mesh;
   marker?: THREE.Mesh;
   sensorGroup?: THREE.Group;
-  recommendedGroup?: THREE.Group;
   flagGroup?: THREE.Group;
-  anomalyGroup?: THREE.Group;
   boundaryLines?: THREE.LineSegments;
   frontIndexCount: number;
   nn: number;
@@ -75,44 +70,18 @@ function buildGeometry(m: Props["mesh"]) {
   return { geometry: g, frontIndexCount: front.length, totalIndexCount: front.length + rest.length };
 }
 
-function paint(
-  geometry: THREE.BufferGeometry,
-  values: ArrayLike<number>,
-  range: [number, number],
-  mask?: boolean[],
-) {
+function paint(geometry: THREE.BufferGeometry, values: number[], range: [number, number]) {
   const nn = values.length;
   const attr = geometry.getAttribute("color") as THREE.BufferAttribute;
-  // Blend masked (low-reliability) nodes strongly toward neutral gray so unreliable zones visibly fade
-  const fade = 0.78;
-  const bg = 0.86;
   for (let i = 0; i < nn; i++) {
-    let [r, g, b] = colorAt(values[i]!, range[0], range[1]);
-    if (mask?.[i]) {
-      r = r * (1 - fade) + bg * fade;
-      g = g * (1 - fade) + bg * fade;
-      b = b * (1 - fade) + bg * fade;
-    }
+    const [r, g, b] = colorAt(values[i]!, range[0], range[1]);
     attr.setXYZ(i, r, g, b);
     attr.setXYZ(nn + i, r, g, b);
   }
   attr.needsUpdate = true;
 }
 
-export default function BladeViewer({
-  mesh,
-  values,
-  range,
-  extruded,
-  onPick,
-  selected = null,
-  sensors = NO_SENSORS,
-  recommendedSensors = NO_SENSORS,
-  showBoundaries = false,
-  flags = NO_SENSORS,
-  anomalyRegions = NO_SENSORS,
-  mask,
-}: Props) {
+export default function BladeViewer({ mesh, values, range, extruded, onPick, selected = null, sensors = NO_SENSORS, showBoundaries = false, flags = NO_SENSORS }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef<Scene3D | null>(null);
   const totalIdx = useRef(0);
@@ -180,14 +149,28 @@ export default function BladeViewer({
     st.mesh = obj;
     st.frontIndexCount = frontIndexCount;
     st.nn = mesh.nodes.length;
+    // frame the blade: centre the camera on the mesh and back off far enough to fit its width and height
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of mesh.nodes) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const cx = ((x0 + x1) / 2) * MM, cy = ((y0 + y1) / 2) * MM;
+    const w = (x1 - x0) * MM, h = (y1 - y0) * MM;
+    const vFov = THREE.MathUtils.degToRad(st.camera.fov);
+    const distForHeight = (h / 2) / Math.tan(vFov / 2);
+    const distForWidth = (w / 2) / (Math.tan(vFov / 2) * st.camera.aspect);
+    st.camera.position.set(cx, cy, Math.max(distForHeight, distForWidth) * 1.25 + DEPTH_MM);
+    st.controls.target.set(cx, cy, DEPTH_MM / 2);
+    st.controls.update();
     totalIdx.current = totalIndexCount;
   }, [mesh]);
 
-  // recolour when the field, range, or reliability mask changes
+  // recolour when the field or range changes
   useEffect(() => {
     const st = s.current;
-    if (st?.mesh && values.length === st.nn) paint(st.mesh.geometry, values, range, mask);
-  }, [mesh, values, range, mask]);
+    if (st?.mesh && values.length === st.nn) paint(st.mesh.geometry, values, range);
+  }, [mesh, values, range]);
 
   // extrusion toggle
   useEffect(() => {
@@ -295,62 +278,6 @@ export default function BladeViewer({
     st.scene.add(group);
     st.flagGroup = group;
   }, [flags]);
-
-  // recommended sensor placements (violet diamonds)
-  useEffect(() => {
-    const st = s.current;
-    if (!st) return;
-    if (st.recommendedGroup) {
-      st.scene.remove(st.recommendedGroup);
-      disposeObject(st.recommendedGroup);
-      st.recommendedGroup = undefined;
-    }
-    if (recommendedSensors.length === 0) return;
-    const group = new THREE.Group();
-    for (const { x, y } of recommendedSensors) {
-      const rim = new THREE.Mesh(
-        new THREE.CircleGeometry(1.9, 4),
-        new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
-      );
-      const fill = new THREE.Mesh(
-        new THREE.CircleGeometry(1.4, 4),
-        new THREE.MeshBasicMaterial({ color: 0x7c3aed, side: THREE.DoubleSide }),
-      );
-      rim.position.set(x * MM, y * MM, 0.42);
-      fill.position.set(x * MM, y * MM, 0.45);
-      group.add(rim, fill);
-    }
-    st.scene.add(group);
-    st.recommendedGroup = group;
-  }, [recommendedSensors]);
-
-  // localized anomaly region highlights (translucent red halo)
-  useEffect(() => {
-    const st = s.current;
-    if (!st) return;
-    if (st.anomalyGroup) {
-      st.scene.remove(st.anomalyGroup);
-      disposeObject(st.anomalyGroup);
-      st.anomalyGroup = undefined;
-    }
-    if (anomalyRegions.length === 0) return;
-    const group = new THREE.Group();
-    for (const { x, y } of anomalyRegions) {
-      const halo = new THREE.Mesh(
-        new THREE.CircleGeometry(4.2, 32),
-        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.25, side: THREE.DoubleSide }),
-      );
-      const border = new THREE.Mesh(
-        new THREE.RingGeometry(4.0, 4.4, 32),
-        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
-      );
-      halo.position.set(x * MM, y * MM, 0.22);
-      border.position.set(x * MM, y * MM, 0.24);
-      group.add(halo, border);
-    }
-    st.scene.add(group);
-    st.anomalyGroup = group;
-  }, [anomalyRegions]);
 
   // boundary edge lines
   useEffect(() => {
