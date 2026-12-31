@@ -58,3 +58,4 @@
 - Cleanup: removed stale untracked `.gitignore_backup` and `.gitignore_temp` files (already superseded by `.gitignore`)
 - Week 3 (P3): added error-vs-reference field layer, "Mask low reliability" fade toggle, Float32Array FrameBuffer preloading, localized red anomaly halos, reference curve in PointProbe, and SensorMarkers with recommended sensor placement (API POST /placement with local greedy-variance placeholder fallback; 93 frontend tests passing, strict tsc and Vite build green)
 - Added mesh quality report: angles, areas, edge lengths, hole accuracy and boundary tags for blade_v1, with 5 acceptance checks (25 geometry tests passing)
+- Designed a realistic turbine blade section (blade_v2: 26% thick, 10% camber, blunt trailing edge, 5 cooling channels), added mesh quality reports, mesh-driven sensor placement and auto camera framing (33 geometry and 83 frontend tests passing)
