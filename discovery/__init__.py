@@ -45,14 +45,17 @@ from discovery.identifiability import (
 from discovery.inverse import (
     DEFAULT_ESTIMATOR_BOUNDS,
     InverseEstimationConfig,
+    InverseNoiseSweepResult,
     InverseRecoveryMetrics,
     InverseThermalEstimator,
     MultiStartEstimationResult,
+    NoiseLevelEvaluation,
     estimate_k_and_h,
     evaluate_inverse_recovery,
     load_observations_from_sensor_archive,
     observations_from_sensor_dataset,
     problem_spec_from_dicts,
+    run_inverse_noise_sweep,
 )
 from discovery.sensor_placement import (
     AssimilationResult,
@@ -109,9 +112,11 @@ __all__ = [
     "FisherIdentifiabilityResult",
     "ForwardModelFn",
     "InverseEstimationConfig",
+    "InverseNoiseSweepResult",
     "InverseRecoveryMetrics",
     "InverseThermalEstimator",
     "MultiStartEstimationResult",
+    "NoiseLevelEvaluation",
     "NormalEnvelope",
     "ObservationData",
     "ParameterEstimationOutput",
@@ -152,6 +157,7 @@ __all__ = [
     "quantify_ensemble_uncertainty",
     "recommend_sensors",
     "run_closed_loop_sensor_experiment",
+    "run_inverse_noise_sweep",
     "select_baseline_sensors",
     "validate_ensemble_predictions",
 ]

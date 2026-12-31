@@ -16,6 +16,7 @@ from scipy.stats import norm
 from discovery import (
     PARAM_UNITS,
     InverseEstimationConfig,
+    InverseNoiseSweepResult,
     InverseThermalEstimator,
     ObservationData,
     ThermalProblemSpec,
@@ -25,6 +26,7 @@ from discovery import (
     load_observations_from_sensor_archive,
     observations_from_sensor_dataset,
     problem_spec_from_dicts,
+    run_inverse_noise_sweep,
 )
 
 
@@ -517,9 +519,7 @@ def test_from_fem_solver_from_model_and_direct_sensor_dataset() -> None:
             material={"k_W_per_mK": 15.0, "rho_kg_per_m3": 8200.0, "cp_J_per_kgK": 500.0},
         )
 
-        fem_est = InverseThermalEstimator.from_fem_solver(
-            _FakeFEMHeatSolver(), object(), base_cond
-        )
+        fem_est = InverseThermalEstimator.from_fem_solver(_FakeFEMHeatSolver(), object(), base_cond)
         res_fem = fem_est.estimate(dataset)
         assert res_fem.converged is True
         assert res_fem.estimates["k_W_per_mK"] == pytest.approx(22.0, rel=0.05)
@@ -537,3 +537,77 @@ def test_from_fem_solver_from_model_and_direct_sensor_dataset() -> None:
             sys.modules.pop("backend.physics.types", None)
         else:
             sys.modules["backend.physics.types"] = prev
+
+
+def test_run_inverse_noise_sweep_and_e6_script(tmp_path: Path) -> None:
+    """Verify Experiment E6 noise sweep scales with noise, calibrates CIs, and writes plots."""
+    true_spec = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=1000.0)
+    init_spec = ThermalProblemSpec(k_W_per_mK=14.0, h_top_W_per_m2K=1400.0)
+
+    y_grid, t_grid = np.meshgrid(
+        np.array([0.001, 0.003, 0.006, 0.009, 0.010]),
+        np.array([0.5, 2.0, 6.0, 14.0, 20.0]),
+        indexing="ij",
+    )
+    y_obs = y_grid.ravel()
+    t_obs = t_grid.ravel()
+    x_obs = np.full_like(y_obs, 0.01)
+
+    sweep = run_inverse_noise_sweep(
+        x_obs,
+        y_obs,
+        t_obs,
+        true_spec,
+        init_spec,
+        noise_levels_K=(0.2, 2.0),
+        n_trials=8,
+        base_seed=123,
+    )
+    assert isinstance(sweep, InverseNoiseSweepResult)
+    by_level = sweep.by_noise_level()
+    ev_low = by_level[0.2]
+    ev_high = by_level[2.0]
+
+    assert ev_low.recovery.convergence_rate == pytest.approx(1.0)
+    assert ev_high.recovery.convergence_rate == pytest.approx(1.0)
+    # Parameter RMSE and CI width scale proportionally with sensor noise (10x noise -> ~10x RMSE)
+    assert ev_high.recovery.rmse["k_W_per_mK"] > 5.0 * ev_low.recovery.rmse["k_W_per_mK"]
+    assert ev_high.recovery.rmse["h_top_W_per_m2K"] > 5.0 * ev_low.recovery.rmse["h_top_W_per_m2K"]
+    assert ev_high.mean_ci_width_95["k_W_per_mK"] > 5.0 * ev_low.mean_ci_width_95["k_W_per_mK"]
+    assert ev_low.coverage_90["k_W_per_mK"] <= ev_low.recovery.coverage_95["k_W_per_mK"] + 1e-12
+    assert ev_high.recovery.coverage_95["k_W_per_mK"] >= 0.6
+    assert ev_high.recovery.coverage_95["h_top_W_per_m2K"] >= 0.6
+
+    with pytest.raises(ValueError, match="noise_levels_K"):
+        run_inverse_noise_sweep(x_obs, y_obs, t_obs, true_spec, init_spec, ())
+    with pytest.raises(ValueError, match="strictly positive"):
+        run_inverse_noise_sweep(x_obs, y_obs, t_obs, true_spec, init_spec, (0.0,))
+
+    # Verify Experiment E6 CLI/runner outputs and generated plots cleanly in tmp_path
+    import yaml
+    from experiments.run_e6_inverse_noise_sweep import load_e6_config, run_e6_experiment
+
+    cfg_path = (
+        Path(__file__).resolve().parents[2]
+        / "experiments"
+        / "configurations"
+        / "e6_inverse_noise_sweep.yaml"
+    )
+    cfg = load_e6_config(cfg_path)
+    cfg["experiment"]["noise_levels_K"] = [0.25, 2.0]
+    cfg["experiment"]["n_trials"] = 4
+    tmp_cfg = tmp_path / "e6_fast.yaml"
+    tmp_cfg.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    out = run_e6_experiment(
+        config_path=tmp_cfg,
+        results_dir=tmp_path / "results",
+        figures_dir=tmp_path / "figures",
+        generate_plots=True,
+    )
+    assert Path(out["summary_csv"]).exists()
+    assert Path(out["trials_csv"]).exists()
+    assert Path(out["summary_json"]).exists()
+    assert len(out["figures"]) == 3
+    for p in out["figures"]:
+        assert Path(p).exists() and Path(p).stat().st_size > 1000
