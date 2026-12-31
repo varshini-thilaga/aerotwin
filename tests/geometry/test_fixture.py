@@ -28,21 +28,21 @@ def test_reference_matches_at_time_zero():
 
 
 def test_measurements_have_one_series_per_sensor():
-    from geometry.export_fixture import SENSORS, synthetic_measurements
+    from geometry.export_fixture import default_sensors, synthetic_measurements
     m = generate_mesh()
     f = synthetic_field(m, nt=40)
     meas = synthetic_measurements(m, f)
-    assert set(meas) == {s["id"] for s in SENSORS}
+    assert set(meas) == {s["id"] for s in default_sensors(m)}
     assert all(len(v) == 40 for v in meas.values())
 
 
 def test_only_the_fault_sensor_deviates_strongly():
-    from geometry.export_fixture import SENSORS, synthetic_measurements
+    from geometry.export_fixture import default_sensors, synthetic_measurements
     m = generate_mesh()
     f = synthetic_field(m, nt=40)
     meas = synthetic_measurements(m, f)
     xy = m["nodes"].astype(float)
-    for s in SENSORS:
+    for s in default_sensors(m):
         node = int(np.argmin((xy[:, 0] - s["x"]) ** 2 + (xy[:, 1] - s["y"]) ** 2))
         dev = np.abs(np.asarray(meas[s["id"]]) - f["T"][:, node])
         if s["id"] == "S3":
@@ -56,7 +56,7 @@ def test_condition_vector_keys_match_the_contract():
     import json
     import pathlib
     from geometry.export_fixture import main  # noqa: F401  (ensures module imports)
-    path = pathlib.Path("frontend/public/fixtures/blade_v1_fixture.json")
+    path = pathlib.Path("frontend/public/fixtures/blade_fixture.json")
     if path.exists():
         cond = json.loads(path.read_text())["condition"]
         assert set(cond) == {"t_gas_peak_K", "h_scale", "ramp_s"}

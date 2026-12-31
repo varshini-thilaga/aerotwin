@@ -34,24 +34,44 @@ def synthetic_field(mesh: dict, nt: int = 40, t_end: float = 20.0) -> dict:
             "reference": ref.astype(np.float32)}
 
 
-# PLACEHOLDER sensor layout (metres). Replace with the team's real layout when available.
-SENSORS = [
-    {"id": "S1", "label": "Leading edge", "x": 0.0005, "y": 0.0002},
-    {"id": "S2", "label": "Suction side, mid", "x": 0.016, "y": 0.0045},
-    {"id": "S3", "label": "Pressure side, mid", "x": 0.016, "y": -0.0027},
-    {"id": "S4", "label": "Trailing edge", "x": 0.0475, "y": 0.0003},
-]
-FAULT_SENSOR, FAULT_START_S, FAULT_OFFSET_K = "S3", 12.0, 60.0
+FAULT_SENSOR, FAULT_START_S, FAULT_OFFSET_K = "S3", 12.0, 70.0
+
+
+def default_sensors(mesh: dict) -> list[dict]:
+    """PLACEHOLDER sensor layout taken from the mesh itself, so it fits any blade shape.
+    Surface sensors: leading edge, suction side and pressure side at 40% chord, trailing edge."""
+    xy = mesh["nodes"].astype(float)
+    names = [str(n) for n in mesh["tag_names"]]
+    chord = xy[:, 0].max() - xy[:, 0].min()
+
+    def on_tag(tag: str) -> np.ndarray:
+        sel = mesh["boundary_edges"][mesh["boundary_tags"] == names.index(tag)]
+        return np.unique(sel)
+
+    def pick(tag: str, x_target: float | None) -> int:
+        nodes = on_tag(tag)
+        if x_target is None:
+            return int(nodes[np.argmin(xy[nodes, 0])])
+        return int(nodes[np.argmin(np.abs(xy[nodes, 0] - x_target))])
+
+    x0 = xy[:, 0].min()
+    picks = [
+        ("S1", "Leading edge", pick("leading_edge", None)),
+        ("S2", "Suction side, 40% chord", pick("suction_side", x0 + 0.40 * chord)),
+        ("S3", "Pressure side, 40% chord", pick("pressure_side", x0 + 0.40 * chord)),
+        ("S4", "Trailing edge", int(on_tag("trailing_edge")[np.argmax(xy[on_tag("trailing_edge"), 0])])),
+    ]
+    return [{"id": i, "label": lab, "x": float(xy[n, 0]), "y": float(xy[n, 1])} for i, lab, n in picks]
 
 
 def synthetic_measurements(mesh: dict, field: dict, seed: int = 7) -> dict:
     """FAKE sensor readings: reference field at each sensor's nearest node, plus noise,
-    with one injected fault (a stuck +60 K offset on S3 after 12 s) so the anomaly panel has something to find."""
+    with one injected fault (a stuck +70 K offset on S3 after 12 s) so the anomaly panel has something to find."""
     rng = np.random.default_rng(seed)
     xy = mesh["nodes"].astype(float)
     times = np.asarray(field["times"])
     out: dict[str, list[float]] = {}
-    for s in SENSORS:
+    for s in default_sensors(mesh):
         node = int(np.argmin((xy[:, 0] - s["x"]) ** 2 + (xy[:, 1] - s["y"]) ** 2))
         series = field["reference"][:, node].astype(float) + rng.normal(0, 1.5, len(times))
         if s["id"] == FAULT_SENSOR:
@@ -62,15 +82,15 @@ def synthetic_measurements(mesh: dict, field: dict, seed: int = 7) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mesh", default="data/mesh/blade_v1.npz")
-    ap.add_argument("--out", default="frontend/public/fixtures/blade_v1_fixture.json")
+    ap.add_argument("--mesh", default="data/mesh/blade_v2.npz")
+    ap.add_argument("--out", default="frontend/public/fixtures/blade_fixture.json")
     a = ap.parse_args()
     m = load_mesh(a.mesh)
     f = synthetic_field(m)
     names = [str(n) for n in m["tag_names"]]
     payload = {
         "schema_version": "1.0",
-        "mesh_id": "blade_v1",
+        "mesh_id": Path(a.mesh).stem,
         "nodes": np.round(m["nodes"], 7).tolist(),
         "triangles": m["triangles"].tolist(),
         "boundary_edges": m["boundary_edges"].tolist(),
@@ -80,7 +100,7 @@ def main() -> None:
         "std": np.round(f["std"], 2).tolist(),
         "reference": np.round(f["reference"], 2).tolist(),
         "condition": {"t_gas_peak_K": 1400, "h_scale": 1.0, "ramp_s": 20},   # nominal label; field itself is synthetic
-        "sensors": SENSORS,
+        "sensors": default_sensors(m),
         "measurements": synthetic_measurements(m, f),
         "synthetic": True,
     }
