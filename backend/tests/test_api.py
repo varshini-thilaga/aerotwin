@@ -743,6 +743,111 @@ def test_sensor_batches_filter_by_source_format() -> None:
     assert only_json.batches[0].source_format == "json"
 
 
+def test_sensor_ingestion_persistence_and_filtered_pagination_e2e() -> None:
+    """Verify CSV/columnar-JSON ingestion, failed-write isolation, filtering, and retrieval."""
+    csv_one = SensorIngestionResponse.model_validate(
+        client.post(
+            "/api/v1/sensors/ingest/csv",
+            json={
+                "csv_content": "\ufeffx_m,y_m,t_s,temperature_K\n0.004,0.002,2.0,325.0\n",
+                "noise_std_K": 0.6,
+                "persist": True,
+                "label": "csv_first",
+            },
+        ).json()
+    )
+    assert csv_one.batch_id is not None
+
+    col_json_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "x_m": [0.005, 0.015],
+            "y_m": [0.002, 0.008],
+            "t_s": [3.0, 12.0],
+            "temperature_K": [340.0, 595.0],
+            "noise_std_K": [0.3, 0.7],
+            "persist": True,
+            "label": "  columnar_middle  ",
+        },
+    )
+    assert col_json_res.status_code == 200
+    col_json = SensorIngestionResponse.model_validate(col_json_res.json())
+    assert col_json.batch_id is not None
+    assert col_json.label == "columnar_middle"
+
+    csv_two = SensorIngestionResponse.model_validate(
+        client.post(
+            "/api/v1/sensors/ingest/csv",
+            json={
+                "csv_content": (
+                    "x_m,y_m,t_s,temperature_K,noise_std_K\n0.010,0.005,8.0,470.0,0.4\n"
+                ),
+                "persist": True,
+                "label": "csv_second",
+            },
+        ).json()
+    )
+    assert csv_two.batch_id is not None
+
+    bad_csv_res = client.post(
+        "/api/v1/sensors/ingest/csv",
+        json={
+            "csv_content": (
+                "x_m,y_m,t_s,temperature_K\n0.005,0.002,2.0,320.0\n0.050,0.002,2.0,320.0\n"
+            ),
+            "persist": True,
+            "label": "should_not_persist_csv",
+        },
+    )
+    assert bad_csv_res.status_code == 422
+    assert ErrorResponse.model_validate(bad_csv_res.json()).error_type == "ValidationError"
+
+    bad_json_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "x_m": [0.005],
+            "y_m": [0.002],
+            "t_s": [2.0],
+            "temperature_K": [0.0],
+            "persist": True,
+            "label": "should_not_persist_json",
+        },
+    )
+    assert bad_json_res.status_code == 422
+    assert ErrorResponse.model_validate(bad_json_res.json()).error_type == "ValidationError"
+
+    all_batches = SensorBatchListResponse.model_validate(
+        client.get("/api/v1/sensors/batches").json()
+    )
+    assert [item.batch_id for item in all_batches.batches] == [
+        csv_two.batch_id,
+        col_json.batch_id,
+        csv_one.batch_id,
+    ]
+
+    paged_csv = SensorBatchListResponse.model_validate(
+        client.get(
+            "/api/v1/sensors/batches",
+            params={"source_format": "csv", "limit": 1, "offset": 1},
+        ).json()
+    )
+    assert [item.batch_id for item in paged_csv.batches] == [csv_one.batch_id]
+    assert paged_csv.batches[0].label == "csv_first"
+
+    retrieved_col = SensorIngestionResponse.model_validate(
+        client.get(f"/api/v1/sensors/batches/{col_json.batch_id}").json()
+    )
+    assert retrieved_col.source_format == "json"
+    assert retrieved_col.observations == {
+        "x_m": [0.005, 0.015],
+        "y_m": [0.002, 0.008],
+        "t_s": [3.0, 12.0],
+        "temperature_K": [340.0, 595.0],
+        "noise_std_K": [0.3, 0.7],
+    }
+    assert retrieved_col.units == col_json.units
+
+
 def test_pointwise_predict_matches_dummy_engine() -> None:
     """Verify POST /api/v1/predict returns validated SI predictions matching DummyThermalEngine."""
     payload = {
