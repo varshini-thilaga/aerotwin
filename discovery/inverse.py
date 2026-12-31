@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.stats import norm
 
 from discovery.identifiability import (
@@ -382,9 +381,7 @@ def _generate_restart_specs(
                 lo, hi = config.bounds[name]
                 val = math.sqrt(lo * hi)
             lo, hi = config.bounds[name]
-            step_log = float(
-                rng.uniform(-config.restart_spread_log, config.restart_spread_log)
-            )
+            step_log = float(rng.uniform(-config.restart_spread_log, config.restart_spread_log))
             pert = val * math.exp(step_log)
             updates[name] = float(np.clip(pert, lo * 1.001, hi * 0.999))
         specs.append(base_spec.with_parameters(updates))
@@ -637,4 +634,231 @@ def evaluate_inverse_recovery(
         mean_wrms_obs=mean_wrms,
         convergence_rate=conv_rate,
         mean_n_fev=mean_nfev,
+    )
+
+
+@dataclass(frozen=True)
+class NoiseLevelEvaluation:
+    """Estimation accuracy, CRLB efficiency, and CI coverage at one noise level."""
+
+    noise_std_K: float
+    recovery: InverseRecoveryMetrics
+    coverage_90: dict[str, float]
+    mean_crlb_std: dict[str, float]
+    mean_ci_width_90: dict[str, float]
+    mean_ci_width_95: dict[str, float]
+    mean_condition_number: float
+    mean_abs_correlation_kh: float
+
+    def to_flat_row(self) -> dict[str, Any]:
+        """Convert summary statistics into a flat CSV/table dictionary."""
+        row: dict[str, Any] = {
+            "noise_std_K": self.noise_std_K,
+            "n_runs": self.recovery.n_runs,
+            "convergence_rate": self.recovery.convergence_rate,
+            "mean_residual_rms_K": self.recovery.mean_residual_rms_K,
+            "mean_wrms_obs": self.recovery.mean_wrms_obs,
+            "mean_n_fev": self.recovery.mean_n_fev,
+            "mean_condition_number": self.mean_condition_number,
+            "mean_abs_correlation_kh": self.mean_abs_correlation_kh,
+        }
+        for name in self.recovery.param_names:
+            prefix = "k" if name == "k_W_per_mK" else ("h" if name == "h_top_W_per_m2K" else name)
+            row[f"{prefix}_mean_est"] = self.recovery.mean_estimate[name]
+            row[f"{prefix}_bias"] = self.recovery.bias[name]
+            row[f"{prefix}_rmse"] = self.recovery.rmse[name]
+            row[f"{prefix}_rel_err_pct"] = 100.0 * self.recovery.relative_error[name]
+            row[f"{prefix}_mean_crlb_std"] = self.mean_crlb_std[name]
+            row[f"{prefix}_crlb_eff"] = self.recovery.crlb_efficiency_ratio[name]
+            row[f"{prefix}_cov_90"] = self.coverage_90[name]
+            row[f"{prefix}_cov_95"] = self.recovery.coverage_95[name]
+            row[f"{prefix}_ci_width_90"] = self.mean_ci_width_90[name]
+            row[f"{prefix}_ci_width_95"] = self.mean_ci_width_95[name]
+        return row
+
+
+@dataclass(frozen=True)
+class InverseNoiseSweepResult:
+    """Complete Experiment E6 noise-sweep evaluation across multiple noise levels."""
+
+    true_spec: ThermalProblemSpec
+    initial_spec: ThermalProblemSpec
+    param_names: tuple[str, ...]
+    noise_levels_K: tuple[float, ...]
+    n_trials: int
+    n_observations: int
+    evaluations: tuple[NoiseLevelEvaluation, ...]
+    trial_rows: tuple[dict[str, Any], ...]
+
+    def by_noise_level(self) -> dict[float, NoiseLevelEvaluation]:
+        """Return mapping from noise_std_K to NoiseLevelEvaluation."""
+        return {ev.noise_std_K: ev for ev in self.evaluations}
+
+    def to_comparison_rows(self) -> list[dict[str, Any]]:
+        """Return flat summary rows ordered by increasing sensor noise level."""
+        return [ev.to_flat_row() for ev in self.evaluations]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize E6 summary and per-trial metrics to JSON-compatible dict."""
+        return {
+            "true_k_W_per_mK": self.true_spec.k_W_per_mK,
+            "true_h_top_W_per_m2K": self.true_spec.h_top_W_per_m2K,
+            "true_h_cool_W_per_m2K": self.true_spec.h_cool_W_per_m2K,
+            "initial_k_W_per_mK": self.initial_spec.k_W_per_mK,
+            "initial_h_top_W_per_m2K": self.initial_spec.h_top_W_per_m2K,
+            "param_names": list(self.param_names),
+            "noise_levels_K": list(self.noise_levels_K),
+            "n_trials": self.n_trials,
+            "n_observations": self.n_observations,
+            "comparison_table": self.to_comparison_rows(),
+            "trials": list(self.trial_rows),
+        }
+
+
+def run_inverse_noise_sweep(
+    x_m: Any,
+    y_m: Any,
+    t_s: Any,
+    true_spec: ThermalProblemSpec,
+    initial_spec: ThermalProblemSpec,
+    noise_levels_K: Sequence[float],
+    *,
+    forward_fn: ForwardModelFn | None = None,
+    n_trials: int = 20,
+    config: InverseEstimationConfig | None = None,
+    base_seed: int = 42,
+) -> InverseNoiseSweepResult:
+    """Evaluate inverse k & h estimation across sensor noise levels and random seeds."""
+    levels = tuple(float(lv) for lv in noise_levels_K)
+    if not levels:
+        raise ValueError("noise_levels_K must be non-empty")
+    for lv in levels:
+        if not math.isfinite(lv) or lv <= 0.0:
+            raise ValueError(f"Each noise_level must be finite and strictly positive, got {lv!r}")
+    if int(n_trials) < 1:
+        raise ValueError(f"n_trials must be >= 1, got {n_trials}")
+
+    x_arr = np.asarray(x_m, dtype=np.float64).ravel()
+    y_arr = np.asarray(y_m, dtype=np.float64).ravel()
+    t_arr = np.asarray(t_s, dtype=np.float64).ravel()
+    if not (x_arr.shape == y_arr.shape == t_arr.shape) or x_arr.size == 0:
+        raise ValueError("x_m, y_m, and t_s must be non-empty arrays with matching lengths")
+
+    fwd = forward_fn or analytical_robin_slab_temperature
+    cfg = config or InverseEstimationConfig()
+    estimator = InverseThermalEstimator(forward_fn=fwd, config=cfg)
+
+    t_clean = np.asarray(fwd(x_arr, y_arr, t_arr, true_spec), dtype=np.float64)
+    z_90 = float(norm.ppf(0.95))
+    z_95 = float(norm.ppf(0.975))
+
+    rng = np.random.default_rng(int(base_seed))
+    # Paired unit-normal noise across noise levels so trends isolate SNR cleanly
+    unit_noise = rng.normal(0.0, 1.0, size=(int(n_trials), x_arr.size))
+
+    evaluations: list[NoiseLevelEvaluation] = []
+    trial_rows: list[dict[str, Any]] = []
+
+    for sigma in levels:
+        level_runs: list[MultiStartEstimationResult] = []
+        for trial_idx in range(int(n_trials)):
+            t_noisy = t_clean + sigma * unit_noise[trial_idx]
+            obs = ObservationData(
+                x_m=x_arr,
+                y_m=y_arr,
+                t_s=t_arr,
+                temperature_K=t_noisy,
+                noise_std_K=sigma,
+            )
+            res = estimator.estimate(obs, initial_spec, config=cfg)
+            level_runs.append(res)
+
+            ident = res.best.identifiability
+            corr_kh = float("nan")
+            if (
+                ident.correlation_matrix is not None
+                and "k_W_per_mK" in cfg.param_names
+                and "h_top_W_per_m2K" in cfg.param_names
+            ):
+                ik = cfg.param_names.index("k_W_per_mK")
+                ih = cfg.param_names.index("h_top_W_per_m2K")
+                corr_kh = float(abs(ident.correlation_matrix[ik, ih]))
+
+            t_row: dict[str, Any] = {
+                "noise_std_K": sigma,
+                "trial_index": trial_idx,
+                "converged": bool(res.converged),
+                "residual_rms_K": float(res.best.residual_rms_K),
+                "wrms_obs": float(res.wrms_obs),
+                "condition_number": float(ident.condition_number),
+                "abs_corr_kh": corr_kh,
+            }
+            for name in cfg.param_names:
+                truth = true_spec.get_parameter(name)
+                est = float(res.estimates[name])
+                std = float(res.uncertainties[name])
+                err = est - truth
+                prefix = (
+                    "k" if name == "k_W_per_mK" else ("h" if name == "h_top_W_per_m2K" else name)
+                )
+                t_row[f"{prefix}_est"] = est
+                t_row[f"{prefix}_err"] = err
+                t_row[f"{prefix}_rel_err_pct"] = 100.0 * abs(err) / truth
+                t_row[f"{prefix}_crlb_std"] = std
+                t_row[f"{prefix}_covered_90"] = bool(math.isfinite(std) and abs(err) <= z_90 * std)
+                t_row[f"{prefix}_covered_95"] = bool(math.isfinite(std) and abs(err) <= z_95 * std)
+            trial_rows.append(t_row)
+
+        recovery = evaluate_inverse_recovery(level_runs, true_spec, z_95=z_95)
+        cov_90: dict[str, float] = {}
+        mean_crlb: dict[str, float] = {}
+        width_90: dict[str, float] = {}
+        width_95: dict[str, float] = {}
+        for name in cfg.param_names:
+            truth = true_spec.get_parameter(name)
+            ests = np.array([r.estimates[name] for r in level_runs], dtype=np.float64)
+            stds = np.array([r.uncertainties[name] for r in level_runs], dtype=np.float64)
+            cov_90[name] = float(np.mean(np.abs(ests - truth) <= z_90 * stds))
+            finite_stds = stds[np.isfinite(stds)]
+            m_std = float(np.mean(finite_stds)) if finite_stds.size > 0 else float("inf")
+            mean_crlb[name] = m_std
+            width_90[name] = 2.0 * z_90 * m_std
+            width_95[name] = 2.0 * z_95 * m_std
+
+        conds = [
+            float(r.best.identifiability.condition_number)
+            for r in level_runs
+            if math.isfinite(r.best.identifiability.condition_number)
+        ]
+        corrs: list[float] = []
+        if "k_W_per_mK" in cfg.param_names and "h_top_W_per_m2K" in cfg.param_names:
+            ik = cfg.param_names.index("k_W_per_mK")
+            ih = cfg.param_names.index("h_top_W_per_m2K")
+            for r in level_runs:
+                cmat = r.best.identifiability.correlation_matrix
+                if cmat is not None and math.isfinite(cmat[ik, ih]):
+                    corrs.append(float(abs(cmat[ik, ih])))
+
+        evaluations.append(
+            NoiseLevelEvaluation(
+                noise_std_K=sigma,
+                recovery=recovery,
+                coverage_90=cov_90,
+                mean_crlb_std=mean_crlb,
+                mean_ci_width_90=width_90,
+                mean_ci_width_95=width_95,
+                mean_condition_number=float(np.mean(conds)) if conds else float("inf"),
+                mean_abs_correlation_kh=float(np.mean(corrs)) if corrs else float("nan"),
+            )
+        )
+
+    return InverseNoiseSweepResult(
+        true_spec=true_spec,
+        initial_spec=initial_spec,
+        param_names=cfg.param_names,
+        noise_levels_K=levels,
+        n_trials=int(n_trials),
+        n_observations=int(x_arr.size),
+        evaluations=tuple(evaluations),
+        trial_rows=tuple(trial_rows),
     )

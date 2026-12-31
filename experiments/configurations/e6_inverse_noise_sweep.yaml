@@ -1,0 +1,40 @@
+# Experiment E6: Inverse Parameter Estimation Under Varying Sensor Noise
+# Evaluates joint estimation of thermal conductivity (k) and top convection
+# coefficient (h_top) across sensor noise levels, measuring parameter recovery
+# error, CRLB efficiency, and 90% / 95% confidence interval coverage.
+
+experiment_id: "E6"
+name: "inverse_parameter_noise_sweep"
+seed: 2026
+
+domain:
+  Lx_m: 0.02
+  Ly_m: 0.01
+  t_max_s: 20.0
+
+true_physics:
+  k_W_per_mK: 20.0
+  rho_kg_per_m3: 8200.0
+  cp_J_per_kgK: 500.0
+  T0_K: 300.0
+  T_gas_K: 1400.0
+  h_top_W_per_m2K: 1000.0
+  h_cool_W_per_m2K: 500.0
+  T_cool_K: 300.0
+  Q_W_per_m3: 0.0
+
+initial_guess:
+  k_W_per_mK: 14.0
+  h_top_W_per_m2K: 1400.0
+
+sensors:
+  y_positions_m: [0.001, 0.003, 0.005, 0.007, 0.009, 0.010]
+  t_samples_s: [0.5, 1.5, 3.0, 6.0, 12.0, 20.0]
+  x_fixed_m: 0.01
+
+experiment:
+  noise_levels_K: [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0]
+  n_trials: 25
+  n_restarts: 1
+  max_nfev: 200
+  condition_threshold: 10000.0
