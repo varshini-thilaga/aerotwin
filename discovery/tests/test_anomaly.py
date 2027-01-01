@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,11 +12,14 @@ import pytest
 from discovery import (
     AnomalyDetector,
     AnomalyLocalizer,
+    ExperimentE7Result,
+    FaultScenarioSpec,
     NormalEnvelope,
     ObservationData,
     ThermalProblemSpec,
     analytical_robin_slab_temperature,
     evaluate_anomaly_performance,
+    run_anomaly_detection_experiment,
 )
 
 
@@ -40,9 +44,10 @@ def _make_synthetic_sensor_field(
 
     # Synthetic ensemble spread representing realistic epistemic uncertainty (~1.5 - 3.5 K)
     epistemic_sigma = 1.5 + 2.0 * (y_pts / spec.Ly_m)
-    ensemble_preds = T_clean[None, :] + rng.normal(
-        0.0, 1.0, size=(n_members, x_pts.size)
-    ) * epistemic_sigma[None, :]
+    ensemble_preds = (
+        T_clean[None, :]
+        + rng.normal(0.0, 1.0, size=(n_members, x_pts.size)) * epistemic_sigma[None, :]
+    )
 
     # Baseline healthy observations drawn from clean temperature + sensor noise
     normal_obs = T_clean + rng.normal(0.0, noise_std_K, size=x_pts.size)
@@ -233,17 +238,13 @@ def test_detection_and_localization_performance_on_transient_fault_and_field() -
 
     T_clean = analytical_robin_slab_temperature(xp, yp, tp, spec)
     ens_sigma = 1.5 + 1.5 * (yp / spec.Ly_m)
-    preds = T_clean[None, :] + rng.normal(
-        0.0, 1.0, size=(30, xp.size)
-    ) * ens_sigma[None, :]
+    preds = T_clean[None, :] + rng.normal(0.0, 1.0, size=(30, xp.size)) * ens_sigma[None, :]
     healthy_obs = T_clean + rng.normal(0.0, 1.0, size=xp.size)
 
     # Normal baseline: false-positive rate stays <= 1% at 3.5-sigma
     detector = AnomalyDetector(z_threshold=3.5)
     det_healthy = detector.detect(healthy_obs, preds, noise_std_K=1.0)
-    perf_healthy = evaluate_anomaly_performance(
-        det_healthy, np.zeros_like(healthy_obs, dtype=bool)
-    )
+    perf_healthy = evaluate_anomaly_performance(det_healthy, np.zeros_like(healthy_obs, dtype=bool))
     assert perf_healthy.false_positive_rate <= 0.01
     assert perf_healthy.specificity >= 0.99
     assert perf_healthy.auroc is None
@@ -259,9 +260,9 @@ def test_detection_and_localization_performance_on_transient_fault_and_field() -
     faulted_obs = healthy_obs + fault_amp
     env = NormalEnvelope.from_ensemble_predictions(preds, noise_std_K=1.0, z_threshold=3.0)
     det_fault = AnomalyDetector(z_threshold=3.0).detect(faulted_obs, env)
-    loc_fault = AnomalyLocalizer(
-        spatial_radius_m=0.0035, time_gap_s=2.0
-    ).localize(xp, yp, tp, faulted_obs, env, detection=det_fault)
+    loc_fault = AnomalyLocalizer(spatial_radius_m=0.0035, time_gap_s=2.0).localize(
+        xp, yp, tp, faulted_obs, env, detection=det_fault
+    )
 
     # Significant fault points where injected shift exceeds 3.0 * total_std
     truth_mask = fault_amp > (3.0 * env.total_std_K)
@@ -345,3 +346,106 @@ def test_detection_and_localization_performance_on_transient_fault_and_field() -
     ).localize(xg_l, yg_l, tg_l, obs_lg, env_lg)
     assert len(loc_lg.clusters) == 2
     assert loc_lg.n_anomalies == int(np.sum(zone_a | zone_b))
+
+
+def test_run_anomaly_detection_experiment_and_e7_script(tmp_path: Path) -> None:
+    """Verify E7 scenario sweep, threshold trade-offs, detection delay, and script artifacts."""
+    rng = np.random.default_rng(321)
+    spec = ThermalProblemSpec()
+    xs = np.linspace(0.002, 0.018, 9, dtype=np.float64)
+    ys = np.linspace(0.001, 0.009, 5, dtype=np.float64)
+    ts = np.linspace(1.0, 20.0, 10, dtype=np.float64)
+    t_grid, y_grid, x_grid = np.meshgrid(ts, ys, xs, indexing="ij")
+
+    clean = analytical_robin_slab_temperature(
+        x_grid.ravel(), y_grid.ravel(), t_grid.ravel(), spec
+    ).reshape(t_grid.shape)
+    preds = clean[None, ...] + rng.normal(0.0, 1.0, size=(20, *clean.shape))
+
+    shift_hot = (
+        55.0
+        * np.exp(-((x_grid - 0.012) ** 2 + (y_grid - 0.007) ** 2) / (2.0 * 0.0022**2))
+        * (t_grid >= 7.0)
+    )
+    scenarios = [
+        FaultScenarioSpec(
+            name="normal",
+            fault_type="normal",
+            injected_shift_K=np.zeros_like(clean),
+            is_fault_scenario=False,
+        ),
+        FaultScenarioSpec(
+            name="hotspot",
+            fault_type="positive_hotspot_step",
+            injected_shift_K=shift_hot,
+            is_fault_scenario=True,
+            true_center_m=(0.012, 0.007),
+            true_onset_t_s=7.0,
+            true_peak_t_s=20.0,
+            expected_polarity="positive_hotspot",
+        ),
+    ]
+    res = run_anomaly_detection_experiment(
+        x_grid,
+        y_grid,
+        t_grid,
+        preds,
+        clean,
+        scenarios,
+        noise_std_K=1.0,
+        z_thresholds=(2.5, 3.5),
+        n_trials=5,
+        spatial_radius_m=0.004,
+        time_gap_s=2.5,
+        base_seed=99,
+    )
+    assert isinstance(res, ExperimentE7Result)
+    by_st = res.by_scenario_and_threshold()
+
+    assert by_st[("normal", 3.5)].mean_fpr <= by_st[("normal", 2.5)].mean_fpr
+    assert by_st[("normal", 3.5)].mean_fpr < 0.005
+    hot_hi = by_st[("hotspot", 3.5)]
+    assert hot_hi.mean_precision > 0.90
+    assert hot_hi.mean_recall > 0.80
+    assert hot_hi.mean_cluster_localization_error_mm is not None
+    assert hot_hi.mean_cluster_localization_error_mm < 2.0
+    assert hot_hi.mean_detection_delay_s is not None
+    assert 0.0 <= hot_hi.mean_detection_delay_s <= 2.5
+    assert hot_hi.polarity_match_rate == pytest.approx(1.0)
+
+    # Validation checks
+    with pytest.raises(ValueError, match="scenarios"):
+        run_anomaly_detection_experiment(x_grid, y_grid, t_grid, preds, clean, [])
+    with pytest.raises(ValueError, match="z_thresholds"):
+        run_anomaly_detection_experiment(
+            x_grid, y_grid, t_grid, preds, clean, scenarios, z_thresholds=()
+        )
+
+    # End-to-end E7 script verification with fast config in tmp_path
+    import yaml
+    from experiments.run_e7_anomaly_detection import load_e7_config, run_e7_experiment
+
+    cfg_path = (
+        Path(__file__).resolve().parents[2]
+        / "experiments"
+        / "configurations"
+        / "e7_anomaly_detection.yaml"
+    )
+    cfg = load_e7_config(cfg_path)
+    cfg["experiment"]["n_trials"] = 3
+    cfg["experiment"]["z_thresholds"] = [2.5, 3.0]
+    tmp_cfg = tmp_path / "e7_fast.yaml"
+    tmp_cfg.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    out = run_e7_experiment(
+        config_path=tmp_cfg,
+        results_dir=tmp_path / "results",
+        figures_dir=tmp_path / "figures",
+        generate_plots=True,
+    )
+    assert Path(out["summary_csv"]).exists()
+    assert Path(out["threshold_sweep_csv"]).exists()
+    assert Path(out["results_json"]).exists()
+    assert len(out["figures"]) == 3
+    for p in out["figures"]:
+        assert Path(p).exists() and Path(p).stat().st_size > 1000
