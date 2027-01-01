@@ -18,6 +18,7 @@ from backend.app.main import app, create_app
 from backend.app.schemas import (
     ErrorResponse,
     FieldPredictionResponse,
+    ParameterEstimateResponse,
     PointPredictionResponse,
     PredictionRunDeleteResponse,
     PredictionRunListResponse,
@@ -93,6 +94,8 @@ def test_openapi_schema_exposes_routes() -> None:
     assert "/api/v1/sensors/batches/{batch_id}" in spec["paths"]
     assert "get" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
     assert "delete" in spec["paths"]["/api/v1/sensors/batches/{batch_id}"]
+    assert "/api/v1/sensors/batches/{batch_id}/estimate" in spec["paths"]
+    assert "post" in spec["paths"]["/api/v1/sensors/batches/{batch_id}/estimate"]
     assert "/api/v1/runs" in spec["paths"]
     assert "/api/v1/runs/{run_id}" in spec["paths"]
     assert "get" in spec["paths"]["/api/v1/runs/{run_id}"]
@@ -1370,3 +1373,62 @@ def test_openapi_uses_error_response_across_all_error_statuses() -> None:
                 if status_code.startswith(("4", "5")):
                     ref = response_spec["content"]["application/json"]["schema"]["$ref"]
                     assert ref == "#/components/schemas/ErrorResponse"
+
+
+def test_estimate_sensor_batch_parameters_matches_engine_and_handles_errors() -> None:
+    """Verify POST /api/v1/sensors/batches/{batch_id}/estimate integrates engine estimation."""
+    ingest_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "observations": [
+                {"x_m": 0.005, "y_m": 0.002, "t_s": 2.0, "temperature_K": 325.0},
+                {"x_m": 0.015, "y_m": 0.008, "t_s": 12.0, "temperature_K": 590.0},
+            ],
+            "noise_std_K": 0.5,
+            "persist": True,
+            "label": "inverse_batch",
+        },
+    )
+    assert ingest_res.status_code == 200
+    batch_id = SensorIngestionResponse.model_validate(ingest_res.json()).batch_id
+    assert batch_id is not None
+
+    est_res = client.post(
+        f"/api/v1/sensors/batches/{batch_id}/estimate",
+        json={
+            "estimate_alpha": True,
+            "estimate_h": True,
+            "material": {"k_W_per_mK": 25.0, "rho_kg_per_m3": 8000.0, "cp_J_per_kgK": 520.0},
+        },
+    )
+    assert est_res.status_code == 200
+    parsed = ParameterEstimateResponse.model_validate(est_res.json())
+    expected_material = MaterialProperties(
+        k_W_per_mK=25.0, rho_kg_per_m3=8000.0, cp_J_per_kgK=520.0
+    )
+    assert parsed.schema_version == INTERFACE_SCHEMA_VERSION
+    assert parsed.batch_id == batch_id
+    assert parsed.estimates["alpha_m2_per_s"] == pytest.approx(expected_material.alpha_m2_per_s)
+    assert parsed.estimates["h_top_W_per_m2K"] == pytest.approx(1000.0)
+    assert parsed.units["alpha_m2_per_s"] == UNITS["thermal_diffusivity"]
+    assert parsed.units["h_top_W_per_m2K"] == UNITS["heat_transfer_coefficient"]
+    assert parsed.sensitivity["observation_count"] == 2
+    assert parsed.sensitivity["fisher_condition_number"] is None
+    assert parsed.converged is False
+    assert parsed.metadata.is_dummy is True
+    assert parsed.identifiability_warnings
+
+    missing_res = client.post("/api/v1/sensors/batches/99999/estimate", json={})
+    assert missing_res.status_code == 404
+    assert ErrorResponse.model_validate(missing_res.json()).error_type == "NotFoundError"
+
+    bad_id_res = client.post("/api/v1/sensors/batches/0/estimate", json={})
+    assert bad_id_res.status_code == 422
+    assert ErrorResponse.model_validate(bad_id_res.json()).error_type == "RequestValidationError"
+
+    no_params_res = client.post(
+        f"/api/v1/sensors/batches/{batch_id}/estimate",
+        json={"estimate_alpha": False, "estimate_h": False},
+    )
+    assert no_params_res.status_code == 422
+    assert ErrorResponse.model_validate(no_params_res.json()).error_type == "RequestValidationError"

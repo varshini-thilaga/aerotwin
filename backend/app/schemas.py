@@ -675,3 +675,45 @@ class PredictionRunDeleteResponse(BaseModel):
     schema_version: str
     deleted: bool
     run_id: int
+
+
+class ParameterEstimateRequest(BaseModel):
+    """Request payload for inverse parameter estimation on a persisted sensor batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    estimate_alpha: bool = Field(
+        default=True,
+        description="Estimate thermal diffusivity alpha in m^2/s",
+    )
+    estimate_h: bool = Field(
+        default=False,
+        description="Estimate outer gas-side convection coefficient h in W/(m^2*K)",
+    )
+    material: MaterialPropertiesRequest | None = Field(
+        default=None,
+        description="Optional known SI material properties for the observation batch",
+    )
+
+    @model_validator(mode="after")
+    def validate_target_parameters(self) -> ParameterEstimateRequest:
+        """Require at least one target parameter to be enabled for estimation."""
+        if not self.estimate_alpha and not self.estimate_h:
+            raise ValueError("At least one of estimate_alpha or estimate_h must be True")
+        return self
+
+
+class ParameterEstimateResponse(BaseModel):
+    """Inverse parameter estimates, uncertainties, and identifiability warnings in SI units."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    batch_id: int
+    estimates: dict[str, float]
+    uncertainties: dict[str, float]
+    units: dict[str, str]
+    sensitivity: dict[str, Any]
+    identifiability_warnings: list[str]
+    converged: bool
+    metadata: ModelMetadataResponse
