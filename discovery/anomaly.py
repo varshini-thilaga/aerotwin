@@ -356,8 +356,7 @@ class AnomalyLocalizationResult:
             ),
             "clusters": [c.to_dict() for c in self.clusters],
             "sensor_anomaly_counts": {
-                f"({x:.6g}, {y:.6g})": cnt
-                for (x, y), cnt in self.sensor_anomaly_counts.items()
+                f"({x:.6g}, {y:.6g})": cnt for (x, y), cnt in self.sensor_anomaly_counts.items()
             },
             "diagnosis": self.diagnosis,
             "detection": self.detection.to_dict(),
@@ -383,6 +382,8 @@ class AnomalyPerformanceMetrics:
     centroid_localization_error_m: float | None
     onset_time_error_s: float | None
     peak_time_error_s: float | None
+    cluster_localization_error_m: float | None = None
+    detection_delay_s: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize performance metrics to a JSON-compatible dictionary."""
@@ -400,7 +401,9 @@ class AnomalyPerformanceMetrics:
             "auroc": self.auroc,
             "peak_localization_error_m": self.peak_localization_error_m,
             "centroid_localization_error_m": self.centroid_localization_error_m,
+            "cluster_localization_error_m": self.cluster_localization_error_m,
             "onset_time_error_s": self.onset_time_error_s,
+            "detection_delay_s": self.detection_delay_s,
             "peak_time_error_s": self.peak_time_error_s,
         }
 
@@ -491,9 +494,7 @@ class AnomalyDetector:
             raise ValueError(f"eps_std must be finite and positive, got {eps_std!r}")
 
         self.z_threshold = float(z_threshold)
-        self.max_ensemble_std_K = (
-            None if max_ensemble_std_K is None else float(max_ensemble_std_K)
-        )
+        self.max_ensemble_std_K = None if max_ensemble_std_K is None else float(max_ensemble_std_K)
         self.uncertainty_scale_factor = (
             None if uncertainty_scale_factor is None else float(uncertainty_scale_factor)
         )
@@ -545,9 +546,7 @@ class AnomalyDetector:
         max_abs_z = float(np.max(abs_z))
         max_abs_res = float(np.max(np.abs(residuals_K)))
         max_ens_std = float(np.max(envelope.ensemble_std_K))
-        severity = _classify_severity(
-            anomaly_count, anomaly_rate, max_abs_z, envelope.z_threshold
-        )
+        severity = _classify_severity(anomaly_count, anomaly_rate, max_abs_z, envelope.z_threshold)
 
         return AnomalyDetectionResult(
             is_anomaly=is_anomaly,
@@ -720,9 +719,7 @@ class AnomalyLocalizer:
         det = (
             detection
             if detection is not None
-            else self.detector.detect(
-                observed_K, envelope_or_predictions, noise_std_K=noise_std_K
-            )
+            else self.detector.detect(observed_K, envelope_or_predictions, noise_std_K=noise_std_K)
         )
         target_shape = det.is_anomaly.shape
         x = _validate_finite_array(x_m, "x_m", target_shape).ravel()
@@ -910,9 +907,12 @@ def evaluate_anomaly_performance(
 
     peak_err: float | None = None
     centroid_err: float | None = None
+    cluster_err: float | None = None
     onset_err: float | None = None
+    delay_s: float | None = None
     peak_t_err: float | None = None
     if loc is not None and loc.anomaly_detected:
+        top_cluster = loc.clusters[0] if loc.clusters else None
         if true_center_m is not None:
             if loc.peak_coordinates_m is not None:
                 peak_err = float(
@@ -928,8 +928,20 @@ def evaluate_anomaly_performance(
                         loc.affected_spatial_centroid_m[1] - float(true_center_m[1]),
                     )
                 )
-        if true_onset_t_s is not None and loc.onset_time_s is not None:
-            onset_err = float(abs(loc.onset_time_s - float(true_onset_t_s)))
+            if top_cluster is not None:
+                cluster_err = float(
+                    math.hypot(
+                        top_cluster.center_x_m - float(true_center_m[0]),
+                        top_cluster.center_y_m - float(true_center_m[1]),
+                    )
+                )
+        if true_onset_t_s is not None:
+            if loc.onset_time_s is not None:
+                onset_err = float(abs(loc.onset_time_s - float(true_onset_t_s)))
+            if top_cluster is not None:
+                delay_s = float(top_cluster.onset_t_s - float(true_onset_t_s))
+            elif loc.onset_time_s is not None:
+                delay_s = float(loc.onset_time_s - float(true_onset_t_s))
         if true_peak_t_s is not None and loc.peak_coordinates_m is not None:
             peak_t_err = float(abs(loc.peak_coordinates_m[2] - float(true_peak_t_s)))
 
@@ -949,4 +961,649 @@ def evaluate_anomaly_performance(
         centroid_localization_error_m=centroid_err,
         onset_time_error_s=onset_err,
         peak_time_error_s=peak_t_err,
+        cluster_localization_error_m=cluster_err,
+        detection_delay_s=delay_s,
+    )
+
+
+@dataclass(frozen=True)
+class FaultScenarioSpec:
+    """Definition of one normal or injected-fault thermal evaluation scenario for E7."""
+
+    name: str
+    fault_type: str
+    injected_shift_K: NDArray[np.float64]
+    is_fault_scenario: bool
+    true_center_m: tuple[float, float] | None = None
+    true_onset_t_s: float | None = None
+    true_peak_t_s: float | None = None
+    expected_polarity: str | None = None
+    expected_n_clusters: int = 0
+    ground_truth_mask: NDArray[np.bool_] | None = None
+    truth_z_multiple: float = 3.0
+
+    def __post_init__(self) -> None:
+        shift = np.asarray(self.injected_shift_K, dtype=np.float64)
+        if shift.size == 0 or not np.all(np.isfinite(shift)):
+            raise ValueError(f"Scenario {self.name!r} injected_shift_K must be finite/non-empty")
+        object.__setattr__(self, "injected_shift_K", shift)
+        if self.ground_truth_mask is not None:
+            mask = np.asarray(self.ground_truth_mask, dtype=bool)
+            if mask.shape != shift.shape:
+                raise ValueError(
+                    f"Scenario {self.name!r} ground_truth_mask shape {mask.shape} != {shift.shape}"
+                )
+            object.__setattr__(self, "ground_truth_mask", mask)
+
+
+@dataclass(frozen=True)
+class AnomalyScenarioEvaluation:
+    """Aggregated E7 metrics across trials for one (scenario, z_threshold) pair."""
+
+    scenario_name: str
+    fault_type: str
+    is_fault_scenario: bool
+    z_threshold: float
+    n_trials: int
+    detection_rate: float
+    mean_precision: float
+    mean_recall: float
+    mean_f1_score: float
+    mean_fpr: float
+    mean_specificity: float
+    mean_accuracy: float
+    mean_auroc: float | None
+    mean_peak_localization_error_mm: float | None
+    mean_centroid_localization_error_mm: float | None
+    mean_cluster_localization_error_mm: float | None
+    mean_detection_delay_s: float | None
+    std_detection_delay_s: float | None
+    mean_onset_time_error_s: float | None
+    mean_n_clusters: float
+    mean_anomaly_rate: float
+    polarity_match_rate: float | None
+
+    def to_flat_row(self) -> dict[str, Any]:
+        """Convert aggregated scenario statistics into a flat CSV/table dictionary."""
+        return {
+            "scenario": self.scenario_name,
+            "fault_type": self.fault_type,
+            "is_fault_scenario": self.is_fault_scenario,
+            "z_threshold": self.z_threshold,
+            "n_trials": self.n_trials,
+            "detection_rate": self.detection_rate,
+            "precision": self.mean_precision,
+            "recall": self.mean_recall,
+            "f1_score": self.mean_f1_score,
+            "false_positive_rate": self.mean_fpr,
+            "specificity": self.mean_specificity,
+            "accuracy": self.mean_accuracy,
+            "auroc": self.mean_auroc,
+            "peak_loc_error_mm": self.mean_peak_localization_error_mm,
+            "centroid_loc_error_mm": self.mean_centroid_localization_error_mm,
+            "cluster_loc_error_mm": self.mean_cluster_localization_error_mm,
+            "detection_delay_s": self.mean_detection_delay_s,
+            "std_detection_delay_s": self.std_detection_delay_s,
+            "onset_time_error_s": self.mean_onset_time_error_s,
+            "mean_n_clusters": self.mean_n_clusters,
+            "mean_anomaly_rate": self.mean_anomaly_rate,
+            "polarity_match_rate": self.polarity_match_rate,
+        }
+
+
+@dataclass(frozen=True)
+class ExperimentE7Result:
+    """Complete Experiment E7 evaluation across scenarios and detection thresholds."""
+
+    scenarios: tuple[str, ...]
+    z_thresholds: tuple[float, ...]
+    n_trials: int
+    n_points: int
+    evaluations: tuple[AnomalyScenarioEvaluation, ...]
+    trial_rows: tuple[dict[str, Any], ...]
+
+    def to_comparison_rows(self) -> list[dict[str, Any]]:
+        """Return all (scenario, z_threshold) rows for CSV/Markdown tables."""
+        return [ev.to_flat_row() for ev in self.evaluations]
+
+    def by_scenario_and_threshold(
+        self,
+    ) -> dict[tuple[str, float], AnomalyScenarioEvaluation]:
+        """Index evaluations by ``(scenario_name, z_threshold)``."""
+        return {(ev.scenario_name, ev.z_threshold): ev for ev in self.evaluations}
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize E7 summary tables and per-trial details to JSON-compatible dict."""
+        return {
+            "scenarios": list(self.scenarios),
+            "z_thresholds": list(self.z_thresholds),
+            "n_trials": self.n_trials,
+            "n_points": self.n_points,
+            "comparison_table": self.to_comparison_rows(),
+            "trials": list(self.trial_rows),
+        }
+
+
+def _opt_mean(values: list[float | None]) -> float | None:
+    clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
+    return float(np.mean(clean)) if clean else None
+
+
+def _opt_std(values: list[float | None]) -> float | None:
+    clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
+    return float(np.std(clean, ddof=0)) if clean else None
+
+
+def run_anomaly_detection_experiment(
+    x_m: Any,
+    y_m: Any,
+    t_s: Any,
+    ensemble_predictions: Any,
+    clean_baseline_K: Any,
+    scenarios: Sequence[FaultScenarioSpec],
+    *,
+    noise_std_K: float | NDArray[np.float64] = 1.0,
+    z_thresholds: Sequence[float] = (2.5, 3.0, 3.5, 4.0),
+    n_trials: int = 20,
+    spatial_radius_m: float = 0.004,
+    time_gap_s: float = 2.5,
+    base_seed: int = 42,
+) -> ExperimentE7Result:
+    """Evaluate Experiment E7 anomaly detection & localization across scenarios and thresholds."""
+    if not scenarios:
+        raise ValueError("scenarios must be non-empty")
+    thresh_tuple = tuple(float(z) for z in z_thresholds)
+    if not thresh_tuple:
+        raise ValueError("z_thresholds must be non-empty")
+    if int(n_trials) < 1:
+        raise ValueError(f"n_trials must be >= 1, got {n_trials}")
+
+    base_env = NormalEnvelope.from_ensemble_predictions(
+        ensemble_predictions, noise_std_K=noise_std_K, z_threshold=thresh_tuple[0]
+    )
+    target_shape = base_env.mean_K.shape
+    x_arr = _validate_finite_array(x_m, "x_m", target_shape)
+    y_arr = _validate_finite_array(y_m, "y_m", target_shape)
+    t_arr = _validate_finite_array(t_s, "t_s", target_shape)
+    clean_arr = _validate_finite_array(clean_baseline_K, "clean_baseline_K", target_shape)
+    noise_vec = _normalize_non_negative_std(noise_std_K, "noise_std_K", target_shape)
+
+    rng = np.random.default_rng(int(base_seed))
+    noise_draws = rng.normal(0.0, 1.0, size=(int(n_trials), *target_shape)) * noise_vec[None, ...]
+
+    evaluations: list[AnomalyScenarioEvaluation] = []
+    trial_rows: list[dict[str, Any]] = []
+
+    for scen in scenarios:
+        if scen.injected_shift_K.shape != target_shape:
+            raise ValueError(
+                f"Scenario {scen.name!r} shift shape {scen.injected_shift_K.shape} "
+                f"!= {target_shape}"
+            )
+        if not scen.is_fault_scenario:
+            truth_mask = np.zeros(target_shape, dtype=bool)
+        elif scen.ground_truth_mask is not None:
+            truth_mask = scen.ground_truth_mask
+        else:
+            truth_mask = np.abs(scen.injected_shift_K) > (
+                float(scen.truth_z_multiple) * base_env.total_std_K
+            )
+
+        for z_thr in thresh_tuple:
+            env = NormalEnvelope.from_mean_and_std(
+                base_env.mean_K,
+                base_env.ensemble_std_K,
+                noise_std_K=noise_vec,
+                z_threshold=z_thr,
+            )
+            detector = AnomalyDetector(z_threshold=z_thr)
+            localizer = AnomalyLocalizer(
+                detector, spatial_radius_m=spatial_radius_m, time_gap_s=time_gap_s
+            )
+
+            det_flags: list[bool] = []
+            prec_list: list[float] = []
+            rec_list: list[float] = []
+            f1_list: list[float] = []
+            fpr_list: list[float] = []
+            spec_list: list[float] = []
+            acc_list: list[float] = []
+            auroc_list: list[float | None] = []
+            peak_mm_list: list[float | None] = []
+            cent_mm_list: list[float | None] = []
+            clust_mm_list: list[float | None] = []
+            delay_list: list[float | None] = []
+            onset_err_list: list[float | None] = []
+            n_clust_list: list[int] = []
+            anom_rate_list: list[float] = []
+            pol_matches: list[bool] = []
+
+            for tr_idx in range(int(n_trials)):
+                obs = clean_arr + noise_draws[tr_idx] + scen.injected_shift_K
+                det = detector.detect(obs, env)
+                loc = localizer.localize(x_arr, y_arr, t_arr, obs, env, detection=det)
+                perf = evaluate_anomaly_performance(
+                    loc,
+                    truth_mask,
+                    true_center_m=scen.true_center_m,
+                    true_onset_t_s=scen.true_onset_t_s,
+                    true_peak_t_s=scen.true_peak_t_s,
+                )
+
+                det_flags.append(bool(loc.anomaly_detected))
+                prec_list.append(perf.precision)
+                rec_list.append(perf.recall)
+                f1_list.append(perf.f1_score)
+                fpr_list.append(perf.false_positive_rate)
+                spec_list.append(perf.specificity)
+                acc_list.append(perf.accuracy)
+                auroc_list.append(perf.auroc)
+                peak_mm = (
+                    None
+                    if perf.peak_localization_error_m is None
+                    else 1e3 * perf.peak_localization_error_m
+                )
+                cent_mm = (
+                    None
+                    if perf.centroid_localization_error_m is None
+                    else 1e3 * perf.centroid_localization_error_m
+                )
+                clust_mm = (
+                    None
+                    if perf.cluster_localization_error_m is None
+                    else 1e3 * perf.cluster_localization_error_m
+                )
+                peak_mm_list.append(peak_mm)
+                cent_mm_list.append(cent_mm)
+                clust_mm_list.append(clust_mm)
+                delay_list.append(perf.detection_delay_s)
+                onset_err_list.append(perf.onset_time_error_s)
+                n_clust_list.append(len(loc.clusters))
+                anom_rate_list.append(det.anomaly_rate)
+
+                pol_match: bool | None = None
+                if scen.expected_polarity is not None and loc.clusters:
+                    pol_match = loc.clusters[0].fault_polarity == scen.expected_polarity
+                    pol_matches.append(pol_match)
+
+                trial_rows.append(
+                    {
+                        "scenario": scen.name,
+                        "fault_type": scen.fault_type,
+                        "z_threshold": z_thr,
+                        "trial_index": tr_idx,
+                        "anomaly_detected": bool(loc.anomaly_detected),
+                        "anomaly_count": int(det.anomaly_count),
+                        "severity": det.severity,
+                        "precision": perf.precision,
+                        "recall": perf.recall,
+                        "f1_score": perf.f1_score,
+                        "false_positive_rate": perf.false_positive_rate,
+                        "auroc": perf.auroc,
+                        "peak_loc_error_mm": peak_mm,
+                        "centroid_loc_error_mm": cent_mm,
+                        "cluster_loc_error_mm": clust_mm,
+                        "detection_delay_s": perf.detection_delay_s,
+                        "onset_time_error_s": perf.onset_time_error_s,
+                        "n_clusters": len(loc.clusters),
+                        "polarity_match": pol_match,
+                    }
+                )
+
+            evaluations.append(
+                AnomalyScenarioEvaluation(
+                    scenario_name=scen.name,
+                    fault_type=scen.fault_type,
+                    is_fault_scenario=scen.is_fault_scenario,
+                    z_threshold=z_thr,
+                    n_trials=int(n_trials),
+                    detection_rate=float(np.mean(det_flags)),
+                    mean_precision=float(np.mean(prec_list)),
+                    mean_recall=float(np.mean(rec_list)),
+                    mean_f1_score=float(np.mean(f1_list)),
+                    mean_fpr=float(np.mean(fpr_list)),
+                    mean_specificity=float(np.mean(spec_list)),
+                    mean_accuracy=float(np.mean(acc_list)),
+                    mean_auroc=_opt_mean(auroc_list),
+                    mean_peak_localization_error_mm=_opt_mean(peak_mm_list),
+                    mean_centroid_localization_error_mm=_opt_mean(cent_mm_list),
+                    mean_cluster_localization_error_mm=_opt_mean(clust_mm_list),
+                    mean_detection_delay_s=_opt_mean(delay_list),
+                    std_detection_delay_s=_opt_std(delay_list),
+                    mean_onset_time_error_s=_opt_mean(onset_err_list),
+                    mean_n_clusters=float(np.mean(n_clust_list)),
+                    mean_anomaly_rate=float(np.mean(anom_rate_list)),
+                    polarity_match_rate=float(np.mean(pol_matches)) if pol_matches else None,
+                )
+            )
+
+    return ExperimentE7Result(
+        scenarios=tuple(s.name for s in scenarios),
+        z_thresholds=thresh_tuple,
+        n_trials=int(n_trials),
+        n_points=int(x_arr.size),
+        evaluations=tuple(evaluations),
+        trial_rows=tuple(trial_rows),
+    )
+
+
+
+@dataclass(frozen=True)
+class FaultScenarioSpec:
+    """Definition of one normal or injected-fault thermal evaluation scenario for E7."""
+
+    name: str
+    fault_type: str
+    injected_shift_K: NDArray[np.float64]
+    is_fault_scenario: bool
+    true_center_m: tuple[float, float] | None = None
+    true_onset_t_s: float | None = None
+    true_peak_t_s: float | None = None
+    expected_polarity: str | None = None
+    expected_n_clusters: int = 0
+    ground_truth_mask: NDArray[np.bool_] | None = None
+    truth_z_multiple: float = 3.0
+
+    def __post_init__(self) -> None:
+        shift = np.asarray(self.injected_shift_K, dtype=np.float64)
+        if shift.size == 0 or not np.all(np.isfinite(shift)):
+            raise ValueError(f"Scenario {self.name!r} injected_shift_K must be finite/non-empty")
+        object.__setattr__(self, "injected_shift_K", shift)
+        if self.ground_truth_mask is not None:
+            mask = np.asarray(self.ground_truth_mask, dtype=bool)
+            if mask.shape != shift.shape:
+                raise ValueError(
+                    f"Scenario {self.name!r} ground_truth_mask shape {mask.shape} != {shift.shape}"
+                )
+            object.__setattr__(self, "ground_truth_mask", mask)
+
+
+@dataclass(frozen=True)
+class AnomalyScenarioEvaluation:
+    """Aggregated E7 metrics across trials for one (scenario, z_threshold) pair."""
+
+    scenario_name: str
+    fault_type: str
+    is_fault_scenario: bool
+    z_threshold: float
+    n_trials: int
+    detection_rate: float
+    mean_precision: float
+    mean_recall: float
+    mean_f1_score: float
+    mean_fpr: float
+    mean_specificity: float
+    mean_accuracy: float
+    mean_auroc: float | None
+    mean_peak_localization_error_mm: float | None
+    mean_centroid_localization_error_mm: float | None
+    mean_cluster_localization_error_mm: float | None
+    mean_detection_delay_s: float | None
+    std_detection_delay_s: float | None
+    mean_onset_time_error_s: float | None
+    mean_n_clusters: float
+    mean_anomaly_rate: float
+    polarity_match_rate: float | None
+
+    def to_flat_row(self) -> dict[str, Any]:
+        """Convert aggregated scenario statistics into a flat CSV/table dictionary."""
+        return {
+            "scenario": self.scenario_name,
+            "fault_type": self.fault_type,
+            "is_fault_scenario": self.is_fault_scenario,
+            "z_threshold": self.z_threshold,
+            "n_trials": self.n_trials,
+            "detection_rate": self.detection_rate,
+            "precision": self.mean_precision,
+            "recall": self.mean_recall,
+            "f1_score": self.mean_f1_score,
+            "false_positive_rate": self.mean_fpr,
+            "specificity": self.mean_specificity,
+            "accuracy": self.mean_accuracy,
+            "auroc": self.mean_auroc,
+            "peak_loc_error_mm": self.mean_peak_localization_error_mm,
+            "centroid_loc_error_mm": self.mean_centroid_localization_error_mm,
+            "cluster_loc_error_mm": self.mean_cluster_localization_error_mm,
+            "detection_delay_s": self.mean_detection_delay_s,
+            "std_detection_delay_s": self.std_detection_delay_s,
+            "onset_time_error_s": self.mean_onset_time_error_s,
+            "mean_n_clusters": self.mean_n_clusters,
+            "mean_anomaly_rate": self.mean_anomaly_rate,
+            "polarity_match_rate": self.polarity_match_rate,
+        }
+
+
+@dataclass(frozen=True)
+class ExperimentE7Result:
+    """Complete Experiment E7 evaluation across scenarios and detection thresholds."""
+
+    scenarios: tuple[str, ...]
+    z_thresholds: tuple[float, ...]
+    n_trials: int
+    n_points: int
+    evaluations: tuple[AnomalyScenarioEvaluation, ...]
+    trial_rows: tuple[dict[str, Any], ...]
+
+    def to_comparison_rows(self) -> list[dict[str, Any]]:
+        """Return all (scenario, z_threshold) rows for CSV/Markdown tables."""
+        return [ev.to_flat_row() for ev in self.evaluations]
+
+    def by_scenario_and_threshold(
+        self,
+    ) -> dict[tuple[str, float], AnomalyScenarioEvaluation]:
+        """Index evaluations by ``(scenario_name, z_threshold)``."""
+        return {(ev.scenario_name, ev.z_threshold): ev for ev in self.evaluations}
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize E7 summary tables and per-trial details to JSON-compatible dict."""
+        return {
+            "scenarios": list(self.scenarios),
+            "z_thresholds": list(self.z_thresholds),
+            "n_trials": self.n_trials,
+            "n_points": self.n_points,
+            "comparison_table": self.to_comparison_rows(),
+            "trials": list(self.trial_rows),
+        }
+
+
+def _opt_mean(values: list[float | None]) -> float | None:
+    clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
+    return float(np.mean(clean)) if clean else None
+
+
+def _opt_std(values: list[float | None]) -> float | None:
+    clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
+    return float(np.std(clean, ddof=0)) if clean else None
+
+
+def run_anomaly_detection_experiment(
+    x_m: Any,
+    y_m: Any,
+    t_s: Any,
+    ensemble_predictions: Any,
+    clean_baseline_K: Any,
+    scenarios: Sequence[FaultScenarioSpec],
+    *,
+    noise_std_K: float | NDArray[np.float64] = 1.0,
+    z_thresholds: Sequence[float] = (2.5, 3.0, 3.5, 4.0),
+    n_trials: int = 20,
+    spatial_radius_m: float = 0.004,
+    time_gap_s: float = 2.5,
+    base_seed: int = 42,
+) -> ExperimentE7Result:
+    """Evaluate Experiment E7 anomaly detection & localization across scenarios and thresholds."""
+    if not scenarios:
+        raise ValueError("scenarios must be non-empty")
+    thresh_tuple = tuple(float(z) for z in z_thresholds)
+    if not thresh_tuple:
+        raise ValueError("z_thresholds must be non-empty")
+    if int(n_trials) < 1:
+        raise ValueError(f"n_trials must be >= 1, got {n_trials}")
+
+    base_env = NormalEnvelope.from_ensemble_predictions(
+        ensemble_predictions, noise_std_K=noise_std_K, z_threshold=thresh_tuple[0]
+    )
+    target_shape = base_env.mean_K.shape
+    x_arr = _validate_finite_array(x_m, "x_m", target_shape)
+    y_arr = _validate_finite_array(y_m, "y_m", target_shape)
+    t_arr = _validate_finite_array(t_s, "t_s", target_shape)
+    clean_arr = _validate_finite_array(clean_baseline_K, "clean_baseline_K", target_shape)
+    noise_vec = _normalize_non_negative_std(noise_std_K, "noise_std_K", target_shape)
+
+    rng = np.random.default_rng(int(base_seed))
+    noise_draws = rng.normal(0.0, 1.0, size=(int(n_trials), *target_shape)) * noise_vec[None, ...]
+
+    evaluations: list[AnomalyScenarioEvaluation] = []
+    trial_rows: list[dict[str, Any]] = []
+
+    for scen in scenarios:
+        if scen.injected_shift_K.shape != target_shape:
+            raise ValueError(
+                f"Scenario {scen.name!r} shift shape {scen.injected_shift_K.shape} "
+                f"!= {target_shape}"
+            )
+        if not scen.is_fault_scenario:
+            truth_mask = np.zeros(target_shape, dtype=bool)
+        elif scen.ground_truth_mask is not None:
+            truth_mask = scen.ground_truth_mask
+        else:
+            truth_mask = np.abs(scen.injected_shift_K) > (
+                float(scen.truth_z_multiple) * base_env.total_std_K
+            )
+
+        for z_thr in thresh_tuple:
+            env = NormalEnvelope.from_mean_and_std(
+                base_env.mean_K,
+                base_env.ensemble_std_K,
+                noise_std_K=noise_vec,
+                z_threshold=z_thr,
+            )
+            detector = AnomalyDetector(z_threshold=z_thr)
+            localizer = AnomalyLocalizer(
+                detector, spatial_radius_m=spatial_radius_m, time_gap_s=time_gap_s
+            )
+
+            det_flags: list[bool] = []
+            prec_list: list[float] = []
+            rec_list: list[float] = []
+            f1_list: list[float] = []
+            fpr_list: list[float] = []
+            spec_list: list[float] = []
+            acc_list: list[float] = []
+            auroc_list: list[float | None] = []
+            peak_mm_list: list[float | None] = []
+            cent_mm_list: list[float | None] = []
+            clust_mm_list: list[float | None] = []
+            delay_list: list[float | None] = []
+            onset_err_list: list[float | None] = []
+            n_clust_list: list[int] = []
+            anom_rate_list: list[float] = []
+            pol_matches: list[bool] = []
+
+            for tr_idx in range(int(n_trials)):
+                obs = clean_arr + noise_draws[tr_idx] + scen.injected_shift_K
+                det = detector.detect(obs, env)
+                loc = localizer.localize(x_arr, y_arr, t_arr, obs, env, detection=det)
+                perf = evaluate_anomaly_performance(
+                    loc,
+                    truth_mask,
+                    true_center_m=scen.true_center_m,
+                    true_onset_t_s=scen.true_onset_t_s,
+                    true_peak_t_s=scen.true_peak_t_s,
+                )
+
+                det_flags.append(bool(loc.anomaly_detected))
+                prec_list.append(perf.precision)
+                rec_list.append(perf.recall)
+                f1_list.append(perf.f1_score)
+                fpr_list.append(perf.false_positive_rate)
+                spec_list.append(perf.specificity)
+                acc_list.append(perf.accuracy)
+                auroc_list.append(perf.auroc)
+                peak_mm = (
+                    None
+                    if perf.peak_localization_error_m is None
+                    else 1e3 * perf.peak_localization_error_m
+                )
+                cent_mm = (
+                    None
+                    if perf.centroid_localization_error_m is None
+                    else 1e3 * perf.centroid_localization_error_m
+                )
+                clust_mm = (
+                    None
+                    if perf.cluster_localization_error_m is None
+                    else 1e3 * perf.cluster_localization_error_m
+                )
+                peak_mm_list.append(peak_mm)
+                cent_mm_list.append(cent_mm)
+                clust_mm_list.append(clust_mm)
+                delay_list.append(perf.detection_delay_s)
+                onset_err_list.append(perf.onset_time_error_s)
+                n_clust_list.append(len(loc.clusters))
+                anom_rate_list.append(det.anomaly_rate)
+
+                pol_match: bool | None = None
+                if scen.expected_polarity is not None and loc.clusters:
+                    pol_match = loc.clusters[0].fault_polarity == scen.expected_polarity
+                    pol_matches.append(pol_match)
+
+                trial_rows.append(
+                    {
+                        "scenario": scen.name,
+                        "fault_type": scen.fault_type,
+                        "z_threshold": z_thr,
+                        "trial_index": tr_idx,
+                        "anomaly_detected": bool(loc.anomaly_detected),
+                        "anomaly_count": int(det.anomaly_count),
+                        "severity": det.severity,
+                        "precision": perf.precision,
+                        "recall": perf.recall,
+                        "f1_score": perf.f1_score,
+                        "false_positive_rate": perf.false_positive_rate,
+                        "auroc": perf.auroc,
+                        "peak_loc_error_mm": peak_mm,
+                        "centroid_loc_error_mm": cent_mm,
+                        "cluster_loc_error_mm": clust_mm,
+                        "detection_delay_s": perf.detection_delay_s,
+                        "onset_time_error_s": perf.onset_time_error_s,
+                        "n_clusters": len(loc.clusters),
+                        "polarity_match": pol_match,
+                    }
+                )
+
+            evaluations.append(
+                AnomalyScenarioEvaluation(
+                    scenario_name=scen.name,
+                    fault_type=scen.fault_type,
+                    is_fault_scenario=scen.is_fault_scenario,
+                    z_threshold=z_thr,
+                    n_trials=int(n_trials),
+                    detection_rate=float(np.mean(det_flags)),
+                    mean_precision=float(np.mean(prec_list)),
+                    mean_recall=float(np.mean(rec_list)),
+                    mean_f1_score=float(np.mean(f1_list)),
+                    mean_fpr=float(np.mean(fpr_list)),
+                    mean_specificity=float(np.mean(spec_list)),
+                    mean_accuracy=float(np.mean(acc_list)),
+                    mean_auroc=_opt_mean(auroc_list),
+                    mean_peak_localization_error_mm=_opt_mean(peak_mm_list),
+                    mean_centroid_localization_error_mm=_opt_mean(cent_mm_list),
+                    mean_cluster_localization_error_mm=_opt_mean(clust_mm_list),
+                    mean_detection_delay_s=_opt_mean(delay_list),
+                    std_detection_delay_s=_opt_std(delay_list),
+                    mean_onset_time_error_s=_opt_mean(onset_err_list),
+                    mean_n_clusters=float(np.mean(n_clust_list)),
+                    mean_anomaly_rate=float(np.mean(anom_rate_list)),
+                    polarity_match_rate=float(np.mean(pol_matches)) if pol_matches else None,
+                )
+            )
+
+    return ExperimentE7Result(
+        scenarios=tuple(s.name for s in scenarios),
+        z_thresholds=thresh_tuple,
+        n_trials=int(n_trials),
+        n_points=int(x_arr.size),
+        evaluations=tuple(evaluations),
+        trial_rows=tuple(trial_rows),
     )
