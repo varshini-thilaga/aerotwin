@@ -23,6 +23,8 @@ class BladeParams:
     le_frac: float = 0.06           # x/c below which a surface is "leading_edge"
     te_frac: float = 0.92           # x/c above which a surface is "trailing_edge"
     min_wall: float = 0.0008        # m, minimum wall between hole and surface / hole and hole
+    te_thickness: float = 0.0       # t/c added at the trailing edge (0 keeps the plain NACA edge)
+    le_dense: bool = False          # dense points at the nose only; False = dense at both ends (v1)
 
 
 def _camber(p: BladeParams, xc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -37,14 +39,16 @@ def _camber(p: BladeParams, xc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def _half_thickness(p: BladeParams, xc: np.ndarray) -> np.ndarray:
     """NACA half-thickness yt/c with the open-trailing-edge coefficient."""
     t = p.thickness
-    return 5 * t * (0.2969 * np.sqrt(xc) - 0.1260 * xc - 0.3516 * xc**2
-                    + 0.2843 * xc**3 - 0.1015 * xc**4)
+    yt = 5 * t * (0.2969 * np.sqrt(xc) - 0.1260 * xc - 0.3516 * xc**2
+                  + 0.2843 * xc**3 - 0.1015 * xc**4)
+    return yt + 0.5 * p.te_thickness * xc          # grows linearly to half the extra trailing-edge thickness
 
 
 def surfaces(p: BladeParams) -> tuple[np.ndarray, np.ndarray]:
     """Upper and lower surface points (metres), both ordered leading edge -> trailing edge."""
     beta = np.linspace(0.0, np.pi, p.n_side + 1)
-    xc = 0.5 * (1 - np.cos(beta))                       # cosine spacing: dense at LE and TE
+    # cosine spacing is dense at both ends; half-cosine is dense at the nose only (better for a blunt edge)
+    xc = 1 - np.cos(beta / 2) if p.le_dense else 0.5 * (1 - np.cos(beta))
     yc, dyc = _camber(p, xc)
     yt = _half_thickness(p, xc)
     th = np.arctan(dyc)
@@ -109,3 +113,28 @@ def validate(p: BladeParams) -> None:
             gap = np.linalg.norm(c - centers[j]) - r - radii[j]
             if gap < p.min_wall:
                 raise ValueError(f"hole_{i} and hole_{j}: gap {gap*1e3:.2f} mm < min_wall")
+
+
+def turbine_params(n_holes: int = 5) -> BladeParams:
+    """Thicker, strongly cambered section that looks like a cooled turbine blade (used for blade_v2).
+
+    About 26% thick, 10% camber (roughly 45 degrees of turning), a rounded nose, and a 1.1 mm trailing edge.
+    Holes sit on the camber line. Their radii follow the local blade thickness and are shrunk
+    until every wall is at least `min_wall` thick.
+    """
+    p = BladeParams(
+        max_camber=0.10, camber_pos=0.45, thickness=0.26, te_thickness=0.022,
+        n_side=70, le_frac=0.07, te_frac=0.90, min_wall=0.0010, le_dense=True,
+    )
+    xs = list(np.linspace(0.12, 0.80, n_holes))
+    xc = np.asarray(xs)
+    half = _half_thickness(p, xc) * p.chord
+    for factor in np.arange(0.74, 0.30, -0.02):
+        p.hole_x_over_c = [float(x) for x in xs]
+        p.hole_radius = [float(factor * h) for h in half]
+        try:
+            validate(p)
+            return p
+        except ValueError:
+            continue
+    raise ValueError("could not fit cooling holes into the turbine profile")

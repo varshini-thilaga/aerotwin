@@ -20,11 +20,11 @@ Set `VITE_API_URL` in `.env.local` to call a backend. Leave it empty to use the 
 
 | Feature | Where |
 | --- | --- |
-| Blade heatmap, shared colour scale, extrusion, boundary edges, reliability mask, anomaly halos | `components/BladeViewer.tsx`, `components/Colormap.ts` |
+| Blade heatmap, auto-fit camera, extrusion depth shading, reliability mask, anomaly halos, recommended diamonds | `components/BladeViewer.tsx`, `components/Colormap.ts` |
 | Binary float32 frame buffer preloading for scrubbing | `frameBuffer.ts` |
-| Time slider with play, pause and speed | `components/TimeSlider.tsx`, `components/playback.ts` |
+| Time slider with play, pause, speed and keyboard shortcuts | `components/TimeSlider.tsx`, `components/playback.ts`, `keyboard.ts` |
 | Click a point to see predicted T(t), uncertainty band and reference curve | `components/PointProbe.tsx`, `components/pick.ts` |
-| Layer panel: temperature, uncertainty, error vs reference, view mode, mask low reliability, overlays | `components/LayerPanel.tsx` |
+| Layer panel: temperature, uncertainty, error vs reference, mask low reliability, overlays | `components/LayerPanel.tsx` |
 | Existing and recommended sensor markers with placement request (API or local placeholder) | `sensors.ts`, `placement.ts`, `components/SensorMarkers.tsx` |
 | Sensor check with persistence rule and explanations | `anomalies.ts`, `components/AnomalyPanel.tsx` |
 | Reliability badge and uncertainty hotspots | `reliability.ts`, `components/ReliabilityBadge.tsx` |
@@ -35,8 +35,8 @@ Set `VITE_API_URL` in `.env.local` to call a backend. Leave it empty to use the 
 
 ## Data
 
-The fixture file `public/fixtures/blade_v1_fixture.json` is written by `geometry/export_fixture.py` from
-`data/mesh/blade_v1.npz`. It contains the mesh, a synthetic temperature and uncertainty field, a synthetic
+The fixture file `public/fixtures/blade_fixture.json` is written by `geometry/export_fixture.py` from
+`data/mesh/blade_v2.npz` (pass `--mesh` to use another mesh). It contains the mesh, a synthetic temperature and uncertainty field, a synthetic
 reference field, a placeholder sensor layout with synthetic readings (one injected fault), and the nominal
 operating condition. `public/fixtures/metrics_fixture.json` holds placeholder model-comparison values.
 Both are marked as synthetic or placeholder on screen.

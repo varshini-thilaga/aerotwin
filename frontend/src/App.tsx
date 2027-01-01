@@ -22,8 +22,14 @@ import { findHotspots, lowReliabilityMask, reliabilityLevel } from "./reliabilit
 import { PLACEHOLDER_SENSORS, snapSensors } from "./sensors";
 import type { BladeData, Layer, ViewMode } from "./types";
 
-const FIXTURE_URL = "/fixtures/blade_v1_fixture.json";
+const FIXTURE_URL = "/fixtures/blade_fixture.json";
 const METRICS_URL = "/fixtures/metrics_fixture.json";
+
+const LAYER_LABELS: Record<Layer, string> = {
+  temperature: "Temperature",
+  std: "Uncertainty (std)",
+  error: "Abs. error vs reference",
+};
 
 export default function App() {
   const [data, setData] = useState<BladeData | null>(null);
@@ -61,6 +67,7 @@ export default function App() {
       setRunStatus(e instanceof ApiError ? e.message : "Run request failed.");
     }
   };
+
   const [overlays, setOverlays] = useState<Overlays>({
     sensors: true,
     boundaries: false,
@@ -94,6 +101,11 @@ export default function App() {
     return { temperature, std, reference, error: err };
   }, [data]);
 
+  const holeCount = useMemo(() => {
+    if (!data) return 0;
+    return new Set(data.boundary_tags.filter((t) => t.startsWith("hole_"))).size;
+  }, [data]);
+
   const sensors = useMemo(
     () => (data ? snapSensors(data.nodes, data.sensors ?? PLACEHOLDER_SENSORS) : []),
     [data],
@@ -102,6 +114,9 @@ export default function App() {
     () => (data?.measurements ? detectAnomalies(sensors, data.temperature, data.std, data.measurements, frame) : []),
     [data, sensors, frame],
   );
+  const anomalyCount = anomalies.filter((a) => a.status === "anomaly").length;
+  const watchingCount = anomalies.filter((a) => a.status === "watching").length;
+
   const firstFlagged = useMemo(() => {
     const out: Record<string, number | null> = {};
     if (!data?.measurements) return out;
@@ -111,14 +126,16 @@ export default function App() {
     }
     return out;
   }, [data, sensors]);
+
   const markers = useMemo(() => {
     if (!overlays.sensors) return [];
     const status = new Map(anomalies.map((a) => [a.id, a.status] as const));
     return sensors.map((s) => {
       const st = status.get(s.id);
-      return st === "anomaly" ? { ...s, color: 0xd64541 } : st === "watching" ? { ...s, color: 0xe0a030 } : s;
+      return st === "anomaly" ? { ...s, color: 0xdc2626 } : st === "watching" ? { ...s, color: 0xd97706 } : s;
     });
   }, [overlays.sensors, sensors, anomalies]);
+
   const anomalyRegions = useMemo(() => {
     const byId = new Map(sensors.map((s) => [s.id, s] as const));
     return anomalies
@@ -179,6 +196,11 @@ export default function App() {
     return fixedRange ? activeBuffer.range() : rangeOf([Array.from(currentValues)]);
   }, [activeBuffer, currentValues, fixedRange]);
 
+  const frameRange = useMemo<[number, number]>(() => {
+    if (!currentValues) return [0, 0];
+    return rangeOf([Array.from(currentValues)]);
+  }, [currentValues]);
+
   const reference = data?.reference;
   const compare = view === "compare" && reference != null;
   const unit = layer === "error" ? "K err" : "K";
@@ -192,33 +214,93 @@ export default function App() {
 
   return (
     <main className="app">
-      <header>
-        <h1>AeroTwin</h1>
-        <p className="note">2D section field, extruded for visualization</p>
-        {data.synthetic && <p className="warn">Synthetic fixture data, not a model result</p>}
-        <ReliabilityBadge level={level} maxStd={maxStd} />
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">AT</div>
+          <div>
+            <h1>AeroTwin</h1>
+            <p className="subtitle">Cooled Turbine Blade Thermal Digital Twin</p>
+          </div>
+        </div>
+        <div className="header-meta">
+          <span className="pill-meta">2D section field, extruded for visualization</span>
+          <span className="pill-meta">{data.mesh_id}</span>
+          {data.synthetic && <span className="pill-warn">Synthetic fixture data, not a model result</span>}
+          <ReliabilityBadge level={level} maxStd={maxStd} />
+        </div>
       </header>
 
-      <ErrorBoundary label="The 3D view">
-      {compare && data && reference ? (
-        <CompareView data={{ ...data, reference }} frame={frame} extruded={extruded} />
-      ) : (
-      <BladeViewer
-        mesh={data}
-        values={currentValues}
-        range={range}
-        extruded={extruded}
-        onPick={setProbe}
-        selected={probe}
-        sensors={markers}
-        recommendedSensors={recMarkers}
-        showBoundaries={overlays.boundaries}
-        flags={flags}
-        anomalyRegions={anomalyRegions}
-        mask={reliabilityMask}
-      />
-      )}
-      </ErrorBoundary>
+      <section className="kpi-strip" aria-label="Current frame summary">
+        <div className="kpi-card">
+          <span className="kpi-label">Mesh Geometry</span>
+          <strong className="kpi-value">{data.nodes.length} nodes</strong>
+          <span className="kpi-sub">{data.triangles.length} triangles · {holeCount} cooling channels</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">{LAYER_LABELS[layer]} (t = {data.times[frame]?.toFixed(2) ?? "0.00"} s)</span>
+          <strong className="kpi-value">{frameRange[0].toFixed(0)} – {frameRange[1].toFixed(0)} {unit}</strong>
+          <span className="kpi-sub">{fixedRange ? "Fixed global colour scale" : "Auto-scaled to current frame"}</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Max Uncertainty</span>
+          <strong className="kpi-value">± {maxStd.toFixed(1)} K</strong>
+          <span className="kpi-sub">Reliability: {level}{maskLowReliability ? " · low masked" : ""}</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Monitoring</span>
+          <strong className="kpi-value">{sensors.length} sensors{recommended.length > 0 ? ` · +${recommended.length} rec` : ""}</strong>
+          <span className={`kpi-sub${anomalyCount > 0 ? " text-bad" : watchingCount > 0 ? " text-warn" : ""}`}>
+            {anomalyCount > 0
+              ? `${anomalyCount} anomaly flag${anomalyCount > 1 ? "s" : ""}`
+              : watchingCount > 0
+                ? `${watchingCount} watching`
+                : "All sensors nominal"}
+          </span>
+        </div>
+      </section>
+
+      <section className="viewer-card">
+        <div className="viewer-head">
+          <span className="viewer-title">
+            {compare ? "Comparison: Prediction, Reference & Error" : `${LAYER_LABELS[layer]} Field`}
+            {extruded ? " (3D Extruded)" : " (2D Section)"}
+          </span>
+          <div className="marker-legend" aria-label="Overlay legend">
+            <span><i className="dot dot-sensor" />Sensor</span>
+            <span><i className="dot dot-watch" />Watching</span>
+            <span><i className="dot dot-anomaly" />Anomaly halo</span>
+            <span><i className="dot dot-hotspot" />Hotspot</span>
+            <span><i className="dot dot-rec" />Recommended</span>
+          </div>
+        </div>
+        <ErrorBoundary label="The 3D view">
+          {compare && data && reference ? (
+            <CompareView data={{ ...data, reference }} frame={frame} extruded={extruded} />
+          ) : (
+            <BladeViewer
+              mesh={data}
+              values={currentValues}
+              range={range}
+              extruded={extruded}
+              onPick={setProbe}
+              selected={probe}
+              sensors={markers}
+              recommendedSensors={recMarkers}
+              showBoundaries={overlays.boundaries}
+              flags={flags}
+              anomalyRegions={anomalyRegions}
+              mask={reliabilityMask}
+            />
+          )}
+        </ErrorBoundary>
+        <div className="legend">
+          <span>{range[0].toFixed(0)} {unit}</span>
+          <div className="bar" style={{ background: cssGradient() }} />
+          <span>{range[1].toFixed(0)} {unit}</span>
+        </div>
+      </section>
+
+      <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
 
       <LayerPanel
         layer={layer}
@@ -237,32 +319,31 @@ export default function App() {
       />
 
       {!compare && overlays.sensors && (
-        <SensorMarkers
-          sensors={sensors}
-          recommended={recommended}
-          values={currentValues}
-          unit={unit}
-          selected={probe}
-          onSelect={setProbe}
-          showRecommended={overlays.recommended}
-          k={placementK}
-          onKChange={setPlacementK}
-          onRecommend={() => void runPlacement()}
-          onClearRecommended={() => {
-            setRecommended([]);
-            setPlacementNote(null);
-          }}
-          busy={placementBusy}
-          statusNote={placementNote}
-        />
-      )}
-
-      {!compare && anomalies.length > 0 && (
-        <AnomalyPanel results={anomalies} firstFlagged={firstFlagged} onSelect={setProbe} />
+        <div className="panel-card">
+          <SensorMarkers
+            sensors={sensors}
+            recommended={recommended}
+            values={currentValues}
+            unit={unit}
+            selected={probe}
+            onSelect={setProbe}
+            showRecommended={overlays.recommended}
+            k={placementK}
+            onKChange={setPlacementK}
+            onRecommend={() => void runPlacement()}
+            onClearRecommended={() => {
+              setRecommended([]);
+              setPlacementNote(null);
+            }}
+            busy={placementBusy}
+            statusNote={placementNote}
+          />
+        </div>
       )}
 
       {!compare && overlays.hotspots && hotspots.length > 0 && (
-        <section className="sensors" aria-label="Uncertainty hotspots">
+        <section className="panel-card sensors" aria-label="Uncertainty hotspots">
+          <span className="section-label">Hotspots</span>
           {hotspots.map((h, i) => (
             <button
               key={h.node}
@@ -272,30 +353,38 @@ export default function App() {
               title={`Node ${h.node}`}
             >
               <span className="chip-id">H{i + 1}</span>
-              <span className="chip-label">Highest uncertainty</span>
+              <span className="chip-label">Peak uncertainty</span>
               <span className="chip-val">± {h.std.toFixed(0)} K</span>
             </button>
           ))}
         </section>
       )}
 
-      {compare ? null : probe != null && data.nodes[probe] ? (
-        <PointProbe
-          times={data.times}
-          temperature={data.temperature.map((f) => f[probe]!)}
-          std={data.std.map((f) => f[probe]!)}
-          reference={reference ? reference.map((f) => f[probe]!) : undefined}
-          node={probe}
-          x={data.nodes[probe]![0]}
-          y={data.nodes[probe]![1]}
-          currentTime={data.times[frame]!}
-        />
-      ) : (
-        <p className="hint">Click a point on the blade, or a sensor chip, to see its temperature over time.</p>
-      )}
+      <div className="dashboard-grid">
+        {!compare && anomalies.length > 0 && (
+          <AnomalyPanel results={anomalies} firstFlagged={firstFlagged} onSelect={setProbe} />
+        )}
+
+        {compare ? null : probe != null && data.nodes[probe] ? (
+          <PointProbe
+            times={data.times}
+            temperature={data.temperature.map((f) => f[probe]!)}
+            std={data.std.map((f) => f[probe]!)}
+            reference={reference ? reference.map((f) => f[probe]!) : undefined}
+            node={probe}
+            x={data.nodes[probe]![0]}
+            y={data.nodes[probe]![1]}
+            currentTime={data.times[frame]!}
+          />
+        ) : (
+          <div className="panel-card empty-probe">
+            <p className="hint">Click any point on the blade mesh, a sensor chip, or a recommended placement marker to inspect its temperature history, ±std band, and reference curve.</p>
+          </div>
+        )}
+      </div>
 
       <details className="more">
-        <summary>Operating conditions</summary>
+        <summary>Operating conditions &amp; run request</summary>
         <ConditionPanel
           condition={condition}
           current={current}
@@ -317,18 +406,10 @@ export default function App() {
 
       {metrics && (
         <details className="more">
-          <summary>Model comparison</summary>
+          <summary>Model comparison metrics</summary>
           <MetricsPanel data={metrics} />
         </details>
       )}
-
-      <TimeSlider times={data.times} frame={frame} onChange={setFrame} />
-
-      <footer className="legend">
-        <span>{range[0].toFixed(0)} {unit}</span>
-        <div className="bar" style={{ background: cssGradient() }} />
-        <span>{range[1].toFixed(0)} {unit}</span>
-      </footer>
     </main>
   );
 }

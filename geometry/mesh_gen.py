@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import triangle as tr
 
-from geometry.blade_profile import BladeParams, hole_centers, outline_with_tags, validate
+from geometry.blade_profile import BladeParams, hole_centers, outline_with_tags, turbine_params, validate
 
 SCHEMA_VERSION = "1.0"
 BASE_TAGS = ["interior", "pressure_side", "suction_side", "leading_edge", "trailing_edge"]
@@ -91,14 +91,25 @@ def load_mesh(path: str | Path) -> dict:
         return {k: f[k] for k in f.files}
 
 
+PRESETS = {
+    # name: (parameters, default max triangle area in m^2, default output file)
+    "naca": (BladeParams, 1.0e-6, "data/mesh/blade_v1.npz"),
+    "turbine": (turbine_params, 7.0e-7, "data/mesh/blade_v2.npz"),
+}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Generate the AeroTwin blade mesh")
-    ap.add_argument("--out", default="data/mesh/blade_v1.npz")
-    ap.add_argument("--max-area", type=float, default=1.0e-6, help="max triangle area, m^2")
+    ap.add_argument("--preset", choices=sorted(PRESETS), default="naca",
+                    help="naca = thin v1 section, turbine = thick cambered v2 section")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--max-area", type=float, default=None, help="max triangle area, m^2")
     args = ap.parse_args()
-    mesh = generate_mesh(max_area=args.max_area)
-    write_mesh(args.out, mesh)
-    print(f"wrote {args.out}: {len(mesh['nodes'])} nodes, {len(mesh['triangles'])} triangles, "
+    make_params, default_area, default_out = PRESETS[args.preset]
+    out = args.out or default_out
+    mesh = generate_mesh(make_params(), max_area=args.max_area or default_area)
+    write_mesh(out, mesh)
+    print(f"wrote {out}: {len(mesh['nodes'])} nodes, {len(mesh['triangles'])} triangles, "
           f"{len(mesh['boundary_edges'])} boundary edges")
 
 

@@ -86,6 +86,8 @@ function paint(
   // Blend masked (low-reliability) nodes strongly toward neutral gray so unreliable zones visibly fade
   const fade = 0.78;
   const bg = 0.86;
+  // Slight darkening on the back vertices gives subtle depth shading along extruded side walls
+  const backShade = 0.78;
   for (let i = 0; i < nn; i++) {
     let [r, g, b] = colorAt(values[i]!, range[0], range[1]);
     if (mask?.[i]) {
@@ -94,9 +96,14 @@ function paint(
       b = b * (1 - fade) + bg * fade;
     }
     attr.setXYZ(i, r, g, b);
-    attr.setXYZ(nn + i, r, g, b);
+    attr.setXYZ(nn + i, r * backShade, g * backShade, b * backShade);
   }
   attr.needsUpdate = true;
+}
+
+function sceneBackgroundHex(): number {
+  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  return dark ? 0x161c24 : 0xf4f6f9;
 }
 
 export default function BladeViewer({
@@ -128,13 +135,21 @@ export default function BladeViewer({
     renderer.setPixelRatio(window.devicePixelRatio);
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf3f4f6);
+    scene.background = new THREE.Color(sceneBackgroundHex());
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
     camera.position.set(25, 0, 110);
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
     controls.target.set(25, 0, 0);
     controls.update();
     s.current = { renderer, scene, camera, controls, frontIndexCount: 0, nn: 0 };
+
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onScheme = () => {
+      scene.background = new THREE.Color(sceneBackgroundHex());
+    };
+    mq?.addEventListener?.("change", onScheme);
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = el;
@@ -154,9 +169,19 @@ export default function BladeViewer({
     loop();
     return () => {
       cancelAnimationFrame(raf);
+      mq?.removeEventListener?.("change", onScheme);
       ro.disconnect();
       controls.dispose();
-      s.current?.mesh?.geometry.dispose();
+      const cur = s.current;
+      if (cur) {
+        if (cur.mesh) disposeObject(cur.mesh);
+        if (cur.marker) disposeObject(cur.marker);
+        if (cur.sensorGroup) disposeObject(cur.sensorGroup);
+        if (cur.recommendedGroup) disposeObject(cur.recommendedGroup);
+        if (cur.flagGroup) disposeObject(cur.flagGroup);
+        if (cur.anomalyGroup) disposeObject(cur.anomalyGroup);
+        if (cur.boundaryLines) disposeObject(cur.boundaryLines);
+      }
       renderer.dispose();
       el.removeChild(renderer.domElement);
       s.current = null;
@@ -169,7 +194,7 @@ export default function BladeViewer({
     if (!st) return;
     if (st.mesh) {
       st.scene.remove(st.mesh);
-      st.mesh.geometry.dispose();
+      disposeObject(st.mesh);
     }
     const { geometry, frontIndexCount, totalIndexCount } = buildGeometry(mesh);
     const obj = new THREE.Mesh(
@@ -180,6 +205,21 @@ export default function BladeViewer({
     st.mesh = obj;
     st.frontIndexCount = frontIndexCount;
     st.nn = mesh.nodes.length;
+    // frame the blade: centre the camera on the mesh and back off far enough to fit its width and height
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of mesh.nodes) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const cx = ((x0 + x1) / 2) * MM, cy = ((y0 + y1) / 2) * MM;
+    const w = (x1 - x0) * MM, h = (y1 - y0) * MM;
+    const vFov = THREE.MathUtils.degToRad(st.camera.fov);
+    const aspect = Math.max(st.camera.aspect, 1);
+    const distForHeight = (h / 2) / Math.tan(vFov / 2);
+    const distForWidth = (w / 2) / (Math.tan(vFov / 2) * aspect);
+    st.camera.position.set(cx, cy, Math.max(distForHeight, distForWidth) * 1.2 + DEPTH_MM);
+    st.controls.target.set(cx, cy, DEPTH_MM / 2);
+    st.controls.update();
     totalIdx.current = totalIndexCount;
   }, [mesh]);
 
@@ -231,8 +271,7 @@ export default function BladeViewer({
     if (!st) return;
     if (st.marker) {
       st.scene.remove(st.marker);
-      st.marker.geometry.dispose();
-      (st.marker.material as THREE.Material).dispose();
+      disposeObject(st.marker);
       st.marker = undefined;
     }
     if (selected == null || !mesh.nodes[selected]) return;
@@ -258,8 +297,8 @@ export default function BladeViewer({
     if (sensors.length === 0) return;
     const group = new THREE.Group();
     for (const { x, y, color } of sensors) {
-      const rim = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshBasicMaterial({ color: 0x111827 }));
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), new THREE.MeshBasicMaterial({ color: color ?? 0x14a37f }));
+      const rim = new THREE.Mesh(new THREE.CircleGeometry(1.4, 24), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), new THREE.MeshBasicMaterial({ color: color ?? 0x0d9488 }));
       rim.position.set(x * MM, y * MM, 0.3);
       disc.position.set(x * MM, y * MM, 0.35);
       group.add(rim, disc);
@@ -281,12 +320,12 @@ export default function BladeViewer({
     const group = new THREE.Group();
     for (const { x, y } of flags) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.6, 2.3, 28),
-        new THREE.MeshBasicMaterial({ color: 0xf08a24, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(1.5, 2.1, 28),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }),
       );
       const edge = new THREE.Mesh(
-        new THREE.RingGeometry(2.3, 2.7, 28),
-        new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(2.1, 2.45, 28),
+        new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }),
       );
       ring.position.set(x * MM, y * MM, 0.4);
       edge.position.set(x * MM, y * MM, 0.39);
@@ -309,11 +348,11 @@ export default function BladeViewer({
     const group = new THREE.Group();
     for (const { x, y } of recommendedSensors) {
       const rim = new THREE.Mesh(
-        new THREE.CircleGeometry(1.9, 4),
-        new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide }),
+        new THREE.CircleGeometry(1.75, 4),
+        new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }),
       );
       const fill = new THREE.Mesh(
-        new THREE.CircleGeometry(1.4, 4),
+        new THREE.CircleGeometry(1.25, 4),
         new THREE.MeshBasicMaterial({ color: 0x7c3aed, side: THREE.DoubleSide }),
       );
       rim.position.set(x * MM, y * MM, 0.42);
@@ -337,12 +376,12 @@ export default function BladeViewer({
     const group = new THREE.Group();
     for (const { x, y } of anomalyRegions) {
       const halo = new THREE.Mesh(
-        new THREE.CircleGeometry(4.2, 32),
-        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.25, side: THREE.DoubleSide }),
+        new THREE.CircleGeometry(3.8, 32),
+        new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.24, side: THREE.DoubleSide }),
       );
       const border = new THREE.Mesh(
-        new THREE.RingGeometry(4.0, 4.4, 32),
-        new THREE.MeshBasicMaterial({ color: 0xd64541, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(3.6, 3.95, 32),
+        new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
       );
       halo.position.set(x * MM, y * MM, 0.22);
       border.position.set(x * MM, y * MM, 0.24);
@@ -370,7 +409,7 @@ export default function BladeViewer({
     });
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pts, 3));
-    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x111827 }));
+    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x0f172a }));
     st.scene.add(lines);
     st.boundaryLines = lines;
   }, [mesh, showBoundaries]);
