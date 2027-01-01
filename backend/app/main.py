@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, Path, Query, Request
@@ -28,6 +29,8 @@ from backend.app.schemas import (
     FieldPredictionResponse,
     HealthResponse,
     MaterialPropertiesRequest,
+    ParameterEstimateRequest,
+    ParameterEstimateResponse,
     PointPredictionRequest,
     PointPredictionResponse,
     PredictionRunDeleteResponse,
@@ -55,6 +58,7 @@ from backend.app.sensor_repository import (
     get_sensor_batch_record,
     list_sensor_batch_records,
     save_observation_batch,
+    to_observation_batch,
 )
 from backend.inference import (
     EXPORT_FORMAT_VERSION,
@@ -114,6 +118,24 @@ def _verify_interface_schema(schema_version: str, metadata: ModelMetadata) -> No
     """Verify result and engine metadata major schema versions match INTERFACE_SCHEMA_VERSION."""
     check_schema_compatibility(schema_version, INTERFACE_SCHEMA_VERSION, kind="interface")
     check_schema_compatibility(metadata.schema_version, INTERFACE_SCHEMA_VERSION, kind="interface")
+
+
+def _sanitize_json_value(value: Any) -> Any:
+    """Convert non-finite floats and NumPy scalars into RFC-8259-compliant JSON values."""
+    if isinstance(value, Mapping):
+        return {str(key): _sanitize_json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_value(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return _sanitize_json_value(value.tolist())
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, (np.integer, int)) and not isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        numeric = float(value)
+        return numeric if math.isfinite(numeric) else None
+    return value
 
 
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
@@ -561,6 +583,47 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             "schema_version": INTERFACE_SCHEMA_VERSION,
             "deleted": True,
             "batch_id": batch_id,
+        }
+
+    @application.post(
+        "/api/v1/sensors/batches/{batch_id}/estimate",
+        response_model=ParameterEstimateResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+        },
+        tags=["sensors"],
+    )
+    def estimate_batch_parameters(
+        batch_id: PositiveResourceId,
+        payload: ParameterEstimateRequest,
+        runtime: Annotated[ScientificRuntime, Depends(get_scientific_runtime)],
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> dict[str, object] | JSONResponse:
+        """Estimate thermal parameters from a persisted sensor observation batch."""
+        record = get_sensor_batch_record(db, batch_id)
+        if record is None:
+            return _not_found_response("Sensor batch", batch_id)
+        material = _resolve_material(payload.material, runtime.material)
+        observations = to_observation_batch(record, runtime.conditions, known_material=material)
+        result = runtime.engine.estimate_parameters(
+            observations,
+            estimate_alpha=payload.estimate_alpha,
+            estimate_h=payload.estimate_h,
+        )
+        _verify_interface_schema(result.schema_version, result.metadata)
+        return {
+            "schema_version": result.schema_version,
+            "batch_id": batch_id,
+            "estimates": {name: float(val) for name, val in result.estimates.items()},
+            "uncertainties": {name: float(val) for name, val in result.uncertainties.items()},
+            "units": dict(result.units),
+            "sensitivity": _sanitize_json_value(result.sensitivity),
+            "identifiability_warnings": list(result.identifiability_warnings),
+            "converged": bool(result.converged),
+            "metadata": result.metadata.to_dict(),
         }
 
     @application.get(
