@@ -20,11 +20,12 @@ Set `VITE_API_URL` in `.env.local` to call a backend. Leave it empty to use the 
 
 | Feature | Where |
 | --- | --- |
-| Blade heatmap, shared colour scale, extrusion, boundary edges | `components/BladeViewer.tsx`, `components/Colormap.ts` |
-| Time slider with play, pause and speed | `components/TimeSlider.tsx`, `components/playback.ts` |
-| Click a point to see its temperature history with an uncertainty band | `components/PointProbe.tsx`, `components/pick.ts` |
-| Layer panel: field layer, view mode, overlays | `components/LayerPanel.tsx` |
-| Sensor markers and readout chips | `sensors.ts`, `components/SensorReadout.tsx` |
+| Blade heatmap, auto-fit camera, extrusion depth shading, reliability mask, anomaly halos, recommended diamonds | `components/BladeViewer.tsx`, `components/Colormap.ts` |
+| Binary float32 frame buffer preloading for scrubbing | `frameBuffer.ts` |
+| Time slider with play, pause, speed and keyboard shortcuts | `components/TimeSlider.tsx`, `components/playback.ts`, `keyboard.ts` |
+| Click a point to see predicted T(t), uncertainty band and reference curve | `components/PointProbe.tsx`, `components/pick.ts` |
+| Layer panel: temperature, uncertainty, error vs reference, mask low reliability, overlays | `components/LayerPanel.tsx` |
+| Existing and recommended sensor markers with placement request (API or local placeholder) | `sensors.ts`, `placement.ts`, `components/SensorMarkers.tsx` |
 | Sensor check with persistence rule and explanations | `anomalies.ts`, `components/AnomalyPanel.tsx` |
 | Reliability badge and uncertainty hotspots | `reliability.ts`, `components/ReliabilityBadge.tsx` |
 | Compare view: prediction, reference, error, MAE, RMSE | `components/CompareView.tsx`, `metrics.ts` |
@@ -53,6 +54,4 @@ Both are marked as synthetic or placeholder on screen.
 
 ## Tests
 
-73 unit tests cover the colormap, playback, node picking, sensors, anomalies, reliability, error metrics, the
-condition builder, the metrics table and the API client (with a fake `fetch`). The 3D rendering itself is checked by
-eye with `npm run dev`.
+93 unit tests cover the colormap, playback, node picking, frame buffer, sensors, placement, anomalies, reliability (including per-node masking), error metrics, keyboard shortcuts, the condition builder, the metrics table and the API client (with a fake `fetch`). The 3D rendering itself is checked by eye with `npm run dev`.
