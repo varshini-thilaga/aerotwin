@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import math
-
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,9 +13,9 @@ from discovery.identifiability import (
     PARAM_UNITS,
     ObservationData,
     ThermalProblemSpec,
+    analytical_robin_slab_temperature,
     analyze_identifiability,
     analyze_observation_batch,
-    analytical_robin_slab_temperature,
     compute_fisher_information,
     compute_sensitivity_matrix,
     estimate_parameters_nls,
@@ -114,9 +113,11 @@ def test_analytical_robin_slab_satisfies_ic_pde_and_robin_bcs() -> None:
     h_fd = 1e-6
     T_bot = analytical_robin_slab_temperature(x_bc, np.zeros(2), t_bc, spec)
     T_bot_in = analytical_robin_slab_temperature(x_bc, np.full(2, h_fd), t_bc, spec)
-    dT_dy_bot = (-3.0 * T_bot + 4.0 * T_bot_in - analytical_robin_slab_temperature(
-        x_bc, np.full(2, 2.0 * h_fd), t_bc, spec
-    )) / (2.0 * h_fd)
+    dT_dy_bot = (
+        -3.0 * T_bot
+        + 4.0 * T_bot_in
+        - analytical_robin_slab_temperature(x_bc, np.full(2, 2.0 * h_fd), t_bc, spec)
+    ) / (2.0 * h_fd)
     # Outward flux: -k (-dT/dy) = h_cool (T - T_cool) => k * dT/dy = h_cool * (T - T_cool)
     np.testing.assert_allclose(
         spec.k_W_per_mK * dT_dy_bot,
@@ -127,9 +128,11 @@ def test_analytical_robin_slab_satisfies_ic_pde_and_robin_bcs() -> None:
 
     T_top = analytical_robin_slab_temperature(x_bc, np.full(2, spec.Ly_m), t_bc, spec)
     T_top_in = analytical_robin_slab_temperature(x_bc, np.full(2, spec.Ly_m - h_fd), t_bc, spec)
-    dT_dy_top = (3.0 * T_top - 4.0 * T_top_in + analytical_robin_slab_temperature(
-        x_bc, np.full(2, spec.Ly_m - 2.0 * h_fd), t_bc, spec
-    )) / (2.0 * h_fd)
+    dT_dy_top = (
+        3.0 * T_top
+        - 4.0 * T_top_in
+        + analytical_robin_slab_temperature(x_bc, np.full(2, spec.Ly_m - 2.0 * h_fd), t_bc, spec)
+    ) / (2.0 * h_fd)
     # Outward flux: -k * dT/dy = h_top * (T - T_gas)
     np.testing.assert_allclose(
         -spec.k_W_per_mK * dT_dy_top,
@@ -196,9 +199,7 @@ def test_transient_data_improves_kh_identifiability_over_late_steady_data() -> N
     )
 
     # Transient heating window (t in [0.5, 20] s): diffusion and boundary Biot separate k and h
-    t_trans_grid, y_trans_grid = np.meshgrid(
-        np.array([0.5, 2.0, 6.0, 20.0]), y_pts, indexing="ij"
-    )
+    t_trans_grid, y_trans_grid = np.meshgrid(np.array([0.5, 2.0, 6.0, 20.0]), y_pts, indexing="ij")
     x_trans = np.full(t_trans_grid.size, 0.01, dtype=np.float64)
     res_trans = analyze_identifiability(
         analytical_robin_slab_temperature,
@@ -361,9 +362,7 @@ def test_finite_difference_step_stability_and_zero_boundary_step() -> None:
 
     # Zero convection coefficient triggers one-sided forward difference cleanly
     spec_zero_h = ThermalProblemSpec(k_W_per_mK=20.0, h_top_W_per_m2K=0.0, h_cool_W_per_m2K=500.0)
-    s_zero = compute_sensitivity_matrix(
-        analytical_robin_slab_temperature, x, y, t, spec_zero_h
-    )
+    s_zero = compute_sensitivity_matrix(analytical_robin_slab_temperature, x, y, t, spec_zero_h)
     assert np.all(np.isfinite(s_zero.jacobian))
     assert np.any(s_zero.jacobian[:, 1] > 0.0)
 
@@ -720,8 +719,8 @@ def test_kh_fd_sensitivities_match_exact_steady_robin_derivatives() -> None:
     # Exact steady thermal-resistance solution T_ss(y) = T_cool + (T_gas - T_cool) * N / R_tot
     dT = spec.T_gas_K - spec.T_cool_K
     N = (1.0 / spec.h_cool_W_per_m2K) + (y / spec.k_W_per_mK)
-    R_tot = (1.0 / spec.h_cool_W_per_m2K) + (spec.Ly_m / spec.k_W_per_mK) + (
-        1.0 / spec.h_top_W_per_m2K
+    R_tot = (
+        (1.0 / spec.h_cool_W_per_m2K) + (spec.Ly_m / spec.k_W_per_mK) + (1.0 / spec.h_top_W_per_m2K)
     )
     T_ss_exact = spec.T_cool_K + dT * (N / R_tot)
     np.testing.assert_allclose(sens.nominal_temperature_K, T_ss_exact, rtol=1e-10, atol=1e-10)

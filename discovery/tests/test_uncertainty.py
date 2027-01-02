@@ -80,9 +80,9 @@ def test_synthetic_gaussian_ensemble_achieves_nominal_90pct_coverage() -> None:
     # K = 60 exchangeable draws from N(T_true, sigma^2) and synthetic realizations from same law
     n_members = 60
     true_sigma = 2.0 + 6.0 * (y_pts / spec.Ly_m)
-    ensemble_preds = ref_T[None, :] + rng.normal(
-        0.0, 1.0, size=(n_members, ref_T.size)
-    ) * true_sigma[None, :]
+    ensemble_preds = (
+        ref_T[None, :] + rng.normal(0.0, 1.0, size=(n_members, ref_T.size)) * true_sigma[None, :]
+    )
     realized_T = ref_T + rng.normal(0.0, 1.0, size=ref_T.size) * true_sigma
 
     uq = quantify_ensemble_uncertainty(ensemble_preds, confidence_level=0.90)
@@ -146,9 +146,7 @@ def test_field_grid_shape_error_spread_correlation_and_ause() -> None:
     assert uq.gaussian_ci.lower_K.shape == (nt, ny, nx)
     assert uq.empirical_ci.upper_K.shape == (nt, ny, nx)
 
-    metrics = evaluate_uncertainty_calibration(
-        uq, ref_field, predictions=ensemble_fields
-    )
+    metrics = evaluate_uncertainty_calibration(uq, ref_field, predictions=ensemble_fields)
     assert metrics.pearson_error_spread > 0.6
     assert metrics.spearman_error_spread > 0.6
     assert 0.0 <= metrics.ause < 3.0
@@ -158,7 +156,6 @@ def test_field_grid_shape_error_spread_correlation_and_ause() -> None:
 
 def test_prediction_result_sequence_and_predict_ensemble_uncertainty() -> None:
     """Verify compatibility with PredictionResult sequence and AeroTwin model predict()."""
-    spec = ThermalProblemSpec()
     x = np.array([0.005, 0.010, 0.015], dtype=np.float64)
     y = np.array([0.002, 0.005, 0.008], dtype=np.float64)
     t = np.array([2.0, 8.0, 16.0], dtype=np.float64)
@@ -239,9 +236,9 @@ def test_ensemble_uq_class_methods_synthetic_predictions_and_field() -> None:
     n_members, n_pts = 50, 120
     ref_T = np.linspace(350.0, 950.0, n_pts, dtype=np.float64)
     sigma_true = np.linspace(2.0, 10.0, n_pts, dtype=np.float64)
-    synthetic_preds = ref_T[None, :] + rng.normal(
-        0.0, 1.0, size=(n_members, n_pts)
-    ) * sigma_true[None, :]
+    synthetic_preds = (
+        ref_T[None, :] + rng.normal(0.0, 1.0, size=(n_members, n_pts)) * sigma_true[None, :]
+    )
     realized_T = ref_T + rng.normal(0.0, 1.0, size=n_pts) * sigma_true
 
     uq_tool = EnsembleUQ(confidence_level=0.90, ddof=1)
