@@ -2,12 +2,21 @@
  *  Hand-written from the contract examples. When contracts/openapi.yaml is available, generate types with
  *  `npx openapi-typescript contracts/openapi.yaml -o src/api/schema.d.ts` and compare them with these. */
 import type { RunRequest } from "./condition";
+import type { MetricsPayload } from "../metricsTable";
 
 export type FieldQuantity = "temperature" | "std" | "error" | "reliability" | "reference";
 
 export interface RunCreated {
   run_id: string;
   status: string;
+}
+
+export interface ParamEstimate {
+  name: string;
+  value: number;
+  ci_low: number;
+  ci_high: number;
+  converged: boolean;
 }
 
 export interface AnomalyFlag {
@@ -116,6 +125,20 @@ export function createClient(baseUrl: string, fetchImpl: Fetcher = (i, init) => 
         body: JSON.stringify({ k }),
       });
       return body.recommendations;
+    },
+
+    /** POST /runs/{id}/inverse */
+    async requestInverse(runId: string): Promise<ParamEstimate[]> {
+      const body = await json<{ params: ParamEstimate[] }>(`/runs/${encodeURIComponent(runId)}/inverse`, {
+        method: "POST",
+      });
+      return body.params;
+    },
+
+    /** GET /metrics?model= */
+    getMetrics(model = "all"): Promise<MetricsPayload> {
+      const q = new URLSearchParams({ model });
+      return json<MetricsPayload>(`/metrics?${q.toString()}`);
     },
   };
 }

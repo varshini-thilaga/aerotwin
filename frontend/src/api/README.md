@@ -25,9 +25,9 @@ The backend must allow CORS from http://localhost:5173. Leave `VITE_API_URL` emp
 | `POST /api/v1/runs` | `createRun` | wired to the "Run at this condition" button |
 | `GET /api/v1/runs/{id}/field` | `getField` | tested, not yet used by the viewer |
 | `GET /api/v1/runs/{id}/anomalies` | `getAnomalies` | tested, not yet used by the anomaly panel |
-| `POST /api/v1/runs/{id}/placement` | `requestPlacement` | tested, not yet used by the UI |
-| `GET /api/v1/metrics` | not written | response shape is not in the contract yet |
-| `POST /api/v1/runs/{id}/inverse` | not written | job and result flow is not specified yet |
+| `POST /api/v1/runs/{id}/placement` | `requestPlacement` | wired to SensorMarkers with local fallback |
+| `GET /api/v1/metrics` | `getMetrics` | wired with fixture fallback |
+| `POST /api/v1/runs/{id}/inverse` | `requestInverse` | wired to InversePanel with placeholder fallback |
 
 There is no endpoint in the contract for checking a run's status, so the viewer cannot wait for a run to finish
 yet. Ask P4 how a run reports completion.

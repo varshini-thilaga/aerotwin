@@ -69,6 +69,23 @@ describe("createClient", () => {
     expect(JSON.parse(f.mock.calls[0]![1].body as string)).toEqual({ k: 4 });
   });
 
+  it("POSTs to /inverse and returns parameter estimates", async () => {
+    const param = { name: "k", value: 17.8, ci_low: 15.9, ci_high: 19.5, converged: true };
+    const f = vi.fn().mockResolvedValue(jsonResponse({ params: [param] }));
+    const out = await createClient("http://api.test", f).requestInverse("r_0042");
+    expect(out).toEqual([param]);
+    expect(f.mock.calls[0]![0]).toBe("http://api.test/api/v1/runs/r_0042/inverse");
+    expect(f.mock.calls[0]![1].method).toBe("POST");
+  });
+
+  it("GETs /metrics with the model query parameter", async () => {
+    const payload = { schema_version: "1.0", rows: [] };
+    const f = vi.fn().mockResolvedValue(jsonResponse(payload));
+    const out = await createClient("http://api.test", f).getMetrics("all");
+    expect(out).toEqual(payload);
+    expect(f.mock.calls[0]![0]).toBe("http://api.test/api/v1/metrics?model=all");
+  });
+
   it("throws ApiError with the status on HTTP errors", async () => {
     const f = vi.fn().mockResolvedValue(jsonResponse({}, 404));
     await expect(createClient("", f).getAnomalies("nope")).rejects.toMatchObject({ name: "ApiError", status: 404 });
