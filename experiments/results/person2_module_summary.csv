@@ -1,0 +1,7 @@
+module,scope,status,key_metric
+discovery/identifiability.py,"FIM & CRLB (k, h_top)",Verified,"cond_trans=11.10, cond_steady=23.61, |r_kh|=0.288"
+discovery/inverse.py,Experiment E6 noise sweep,Verified,"RMSE_k@1K=0.071, RMSE_h@1K=0.946, Cov95=0.96, Err_k@10K=2.70%"
+discovery/uncertainty.py,EnsembleUQ (90% Gaussian/Empirical CI),Verified,"Cov90_g=0.890, Cov90_e=0.858, MPIW90=13.90 K"
+discovery/calibration.py,Reliability diagram & error-spread corr,Verified,"r_err_std=0.349, ECE_g=0.011, AUSE=1.572"
+discovery/anomaly.py,Experiment E7 detection & localization,Verified,"Normal_FPR=0.000%, Multi_F1=0.976, Step_delay=0.00 s"
+discovery/sensor_placement.py,Experiment E5 closed-loop placement,Verified,Rec_RMSE=0.452 K (-98.22%) vs Rand=2.620 K

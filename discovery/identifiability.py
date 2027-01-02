@@ -298,9 +298,7 @@ class FisherIdentifiabilityResult:
         if self.correlation_matrix is None:
             return None
         if param_a not in self.param_names or param_b not in self.param_names:
-            raise ValueError(
-                f"Parameters ({param_a!r}, {param_b!r}) must be in {self.param_names}"
-            )
+            raise ValueError(f"Parameters ({param_a!r}, {param_b!r}) must be in {self.param_names}")
         idx_a = self.param_names.index(param_a)
         idx_b = self.param_names.index(param_b)
         return float(self.correlation_matrix[idx_a, idx_b])
@@ -539,10 +537,7 @@ def compute_fisher_information(
     tol = max(rank_tol * max_eig, 1e-30)
     effective_rank = int(np.sum(eigvals > tol))
 
-    if max_eig <= 1e-30 or min_eig <= 0.0:
-        cond = float("inf")
-    else:
-        cond = max_eig / min_eig
+    cond = float("inf") if max_eig <= 1e-30 or min_eig <= 0.0 else max_eig / min_eig
 
     crlb_cov: NDArray[np.float64] | None = None
     corr_matrix: NDArray[np.float64] | None = None
@@ -565,9 +560,7 @@ def compute_fisher_information(
                 for j in range(i + 1, n_params):
                     key = f"{sensitivity.param_names[i]}__{sensitivity.param_names[j]}"
                     pairwise_corrs[key] = float(corr[i, j])
-            crlb_std = {
-                name: float(stds[idx]) for idx, name in enumerate(sensitivity.param_names)
-            }
+            crlb_std = {name: float(stds[idx]) for idx, name in enumerate(sensitivity.param_names)}
             crlb_rel_pct = {
                 name: float(100.0 * stds[idx] / sensitivity.param_values[idx])
                 if sensitivity.param_values[idx] > 0.0

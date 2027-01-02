@@ -97,9 +97,7 @@ def validate_ensemble_predictions(predictions: Any) -> NDArray[np.float64]:
     Accepts either a stacked array-like of shape ``(K, ...)`` or a sequence of
     ``PredictionResult`` / ``FieldPredictionResult`` objects exposing ``.temperature_K``.
     """
-    if isinstance(predictions, Sequence) and not isinstance(
-        predictions, (np.ndarray, str, bytes)
-    ):
+    if isinstance(predictions, Sequence) and not isinstance(predictions, (np.ndarray, str, bytes)):
         if len(predictions) > 0 and hasattr(predictions[0], "temperature_K"):
             arrays = [np.asarray(item.temperature_K, dtype=np.float64) for item in predictions]
             shapes = {a.shape for a in arrays}
@@ -136,9 +134,7 @@ def compute_ensemble_statistics(
     """Compute ensemble mean and standard deviation across member axis 0."""
     arr = validate_ensemble_predictions(predictions)
     if int(ddof) < 0 or int(ddof) >= arr.shape[0]:
-        raise ValueError(
-            f"ddof must satisfy 0 <= ddof < n_members ({arr.shape[0]}), got {ddof}"
-        )
+        raise ValueError(f"ddof must satisfy 0 <= ddof < n_members ({arr.shape[0]}), got {ddof}")
     mean_K = np.mean(arr, axis=0, dtype=np.float64)
     std_K = np.std(arr, axis=0, ddof=int(ddof), dtype=np.float64)
     return mean_K, std_K
@@ -216,9 +212,7 @@ def quantify_ensemble_uncertainty(
     level = _validate_confidence_level(confidence_level)
     arr = validate_ensemble_predictions(predictions)
     mean_K, std_K = compute_ensemble_statistics(arr, ddof=ddof)
-    gaussian_ci = compute_gaussian_confidence_interval(
-        mean_K, std_K, confidence_level=level
-    )
+    gaussian_ci = compute_gaussian_confidence_interval(mean_K, std_K, confidence_level=level)
     empirical_ci = compute_empirical_confidence_interval(
         arr, confidence_level=level, quantile_method=quantile_method
     )
@@ -448,9 +442,7 @@ class EnsembleUQ:
         else:
             mean_K = np.asarray(predictions_or_mean, dtype=np.float64)
             computed_std_K = std_K
-        return compute_gaussian_confidence_interval(
-            mean_K, computed_std_K, confidence_level=level
-        )
+        return compute_gaussian_confidence_interval(mean_K, computed_std_K, confidence_level=level)
 
     def empirical_confidence_interval(
         self,
