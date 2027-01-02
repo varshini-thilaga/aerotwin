@@ -1432,3 +1432,68 @@ def test_estimate_sensor_batch_parameters_matches_engine_and_handles_errors() ->
     )
     assert no_params_res.status_code == 422
     assert ErrorResponse.model_validate(no_params_res.json()).error_type == "RequestValidationError"
+
+
+def test_estimate_sensor_batch_sanitizes_non_finite_uncertainties_and_checks_schema() -> None:
+    """Verify non-finite CRLB uncertainties map to JSON null and mismatched schemas return 400."""
+    ingest_res = client.post(
+        "/api/v1/sensors/ingest/json",
+        json={
+            "observations": [{"x_m": 0.005, "y_m": 0.002, "t_s": 2.0, "temperature_K": 325.0}],
+            "persist": True,
+        },
+    )
+    assert ingest_res.status_code == 200
+    batch_id = SensorIngestionResponse.model_validate(ingest_res.json()).batch_id
+    assert batch_id is not None
+
+    base_runtime = get_scientific_runtime()
+
+    class _IllConditionedEngine:
+        def __init__(self, schema_version: str = INTERFACE_SCHEMA_VERSION) -> None:
+            self.schema_version = schema_version
+
+        def estimate_parameters(self, *args: Any, **kwargs: Any) -> Any:
+            base = base_runtime.engine.estimate_parameters(*args, **kwargs)
+            return replace(
+                base,
+                schema_version=self.schema_version,
+                uncertainties={name: float("inf") for name in base.uncertainties},
+                sensitivity={**base.sensitivity, "fisher_condition_number": float("inf")},
+            )
+
+    isolated_app = create_app()
+    isolated_app.dependency_overrides[get_db_session] = app.dependency_overrides[get_db_session]
+    isolated_app.dependency_overrides[get_scientific_runtime] = lambda: ScientificRuntime(
+        engine=_IllConditionedEngine(),  # type: ignore[arg-type]
+        metadata=base_runtime.metadata,
+        conditions=base_runtime.conditions,
+        material=base_runtime.material,
+        reference_scales=base_runtime.reference_scales,
+    )
+    isolated_client = TestClient(isolated_app)
+
+    est_res = isolated_client.post(
+        f"/api/v1/sensors/batches/{batch_id}/estimate",
+        json={"estimate_alpha": True, "estimate_h": True},
+    )
+    assert est_res.status_code == 200
+    parsed = ParameterEstimateResponse.model_validate(est_res.json())
+    assert parsed.uncertainties == {"alpha_m2_per_s": None, "h_top_W_per_m2K": None}
+    assert parsed.sensitivity["fisher_condition_number"] is None
+
+    isolated_app.dependency_overrides[get_scientific_runtime] = lambda: ScientificRuntime(
+        engine=_IllConditionedEngine(schema_version="2.0.0"),  # type: ignore[arg-type]
+        metadata=base_runtime.metadata,
+        conditions=base_runtime.conditions,
+        material=base_runtime.material,
+        reference_scales=base_runtime.reference_scales,
+    )
+    bad_schema_res = isolated_client.post(
+        f"/api/v1/sensors/batches/{batch_id}/estimate",
+        json={"estimate_alpha": True},
+    )
+    assert bad_schema_res.status_code == 400
+    err = ErrorResponse.model_validate(bad_schema_res.json())
+    assert err.error_type == "SchemaVersionError"
+    assert "2.0.0" in err.detail
