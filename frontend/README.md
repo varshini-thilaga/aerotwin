@@ -28,7 +28,8 @@ Set `VITE_API_URL` in `.env.local` to call a backend. Leave it empty to use the 
 | Existing and recommended sensor markers with placement request (API or local placeholder) | `sensors.ts`, `placement.ts`, `components/SensorMarkers.tsx` |
 | Sensor check with persistence rule and explanations | `anomalies.ts`, `components/AnomalyPanel.tsx` |
 | Reliability badge and uncertainty hotspots | `reliability.ts`, `components/ReliabilityBadge.tsx` |
-| Compare view: prediction, reference, error, MAE, RMSE | `components/CompareView.tsx`, `metrics.ts` |
+| Compare view: prediction, reference, error, MAE, RMSE, max error, relative L2 | `components/CompareView.tsx`, `metrics.ts` |
+| Inverse parameter estimation (k, h) with confidence-interval bars | `inverse.ts`, `components/InversePanel.tsx` |
 | Operating conditions and run request | `components/ConditionPanel.tsx`, `api/condition.ts` |
 | Model comparison table | `components/MetricsPanel.tsx`, `metricsTable.ts` |
 | Typed API client | `api/client.ts`, `api/config.ts` |
@@ -54,4 +55,4 @@ Both are marked as synthetic or placeholder on screen.
 
 ## Tests
 
-93 unit tests cover the colormap, playback, node picking, frame buffer, sensors, placement, anomalies, reliability (including per-node masking), error metrics, keyboard shortcuts, the condition builder, the metrics table and the API client (with a fake `fetch`). The 3D rendering itself is checked by eye with `npm run dev`.
+102 unit tests cover the colormap, playback, node picking, frame buffer, sensors, placement, inverse parameter helpers, anomalies, reliability (including per-node masking), error metrics (including relative L2), keyboard shortcuts, the condition builder, the metrics table and the API client (with a fake `fetch`). The 3D rendering itself is checked by eye with `npm run dev`.
