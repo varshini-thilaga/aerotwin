@@ -711,7 +711,7 @@ class ParameterEstimateResponse(BaseModel):
     schema_version: str
     batch_id: int
     estimates: dict[str, float]
-    uncertainties: dict[str, float]
+    uncertainties: dict[str, float | None]
     units: dict[str, str]
     sensitivity: dict[str, Any]
     identifiability_warnings: list[str]

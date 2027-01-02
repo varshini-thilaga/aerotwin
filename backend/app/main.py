@@ -618,7 +618,7 @@ def create_app(cors_origins: Sequence[str] | None = None) -> FastAPI:
             "schema_version": result.schema_version,
             "batch_id": batch_id,
             "estimates": {name: float(val) for name, val in result.estimates.items()},
-            "uncertainties": {name: float(val) for name, val in result.uncertainties.items()},
+            "uncertainties": _sanitize_json_value(result.uncertainties),
             "units": dict(result.units),
             "sensitivity": _sanitize_json_value(result.sensitivity),
             "identifiability_warnings": list(result.identifiability_warnings),
