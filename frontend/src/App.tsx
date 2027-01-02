@@ -5,16 +5,18 @@ import AnomalyPanel from "./components/AnomalyPanel";
 import ErrorBoundary from "./components/ErrorBoundary";
 import CompareView from "./components/CompareView";
 import ConditionPanel from "./components/ConditionPanel";
+import InversePanel from "./components/InversePanel";
 import MetricsPanel from "./components/MetricsPanel";
 import LayerPanel, { type Overlays } from "./components/LayerPanel";
 import PointProbe from "./components/PointProbe";
 import ReliabilityBadge from "./components/ReliabilityBadge";
 import SensorMarkers from "./components/SensorMarkers";
 import TimeSlider from "./components/TimeSlider";
-import { ApiError, createClient } from "./api/client";
+import { ApiError, createClient, type ParamEstimate } from "./api/client";
 import { API_URL, apiEnabled } from "./api/config";
 import { DEFAULT_CONDITION, buildRunRequest, clampCondition, type OperatingCondition, type RunRequest } from "./api/condition";
 import { FrameBuffer, buildErrorBuffer } from "./frameBuffer";
+import { PLACEHOLDER_INVERSE_PARAMS } from "./inverse";
 import type { MetricsPayload } from "./metricsTable";
 import { detectAnomalies, firstAnomalyFrame } from "./anomalies";
 import { recommendLocalSensors, snapPlacements, type RecommendedSensor } from "./placement";
@@ -50,6 +52,10 @@ export default function App() {
   const [recommended, setRecommended] = useState<RecommendedSensor[]>([]);
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNote, setPlacementNote] = useState<string | null>(null);
+  const [inverseParams, setInverseParams] = useState<ParamEstimate[]>([]);
+  const [inversePlaceholder, setInversePlaceholder] = useState(false);
+  const [inverseBusy, setInverseBusy] = useState(false);
+  const [inverseNote, setInverseNote] = useState<string | null>(null);
   const client = useMemo(() => (apiEnabled ? createClient(API_URL) : null), []);
 
   const startRun = async (req: RunRequest) => {
@@ -83,11 +89,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetch(METRICS_URL)
-      .then((r) => (r.ok ? (r.json() as Promise<MetricsPayload>) : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setMetrics)
-      .catch(() => setMetrics(null));   // the metrics table is optional
-  }, []);
+    const loadFixture = () =>
+      fetch(METRICS_URL)
+        .then((r) => (r.ok ? (r.json() as Promise<MetricsPayload>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(setMetrics)
+        .catch(() => setMetrics(null));   // the metrics table is optional
+
+    if (client) {
+      client.getMetrics("all").then(setMetrics).catch(() => void loadFixture());
+    } else {
+      void loadFixture();
+    }
+  }, [client]);
 
   const current = useMemo(() => clampCondition(data?.condition ?? DEFAULT_CONDITION), [data]);
   useEffect(() => setCondition(current), [current]);
@@ -170,6 +183,34 @@ export default function App() {
       setPlacementNote(`${msg}. Showing local placeholder recommendations instead.`);
     } finally {
       setPlacementBusy(false);
+    }
+  };
+
+  const runInverse = async () => {
+    setInverseBusy(true);
+    setInverseNote(null);
+    try {
+      if (client && lastRunId) {
+        const params = await client.requestInverse(lastRunId);
+        setInverseParams(params);
+        setInversePlaceholder(false);
+        setInverseNote(`Loaded ${params.length} estimates from API run ${lastRunId}.`);
+      } else {
+        setInverseParams(PLACEHOLDER_INVERSE_PARAMS);
+        setInversePlaceholder(true);
+        setInverseNote(
+          client
+            ? "Start a run first to query the API; showing illustrative placeholder estimates."
+            : "Backend offline; showing illustrative placeholder estimates.",
+        );
+      }
+    } catch (e) {
+      setInverseParams(PLACEHOLDER_INVERSE_PARAMS);
+      setInversePlaceholder(true);
+      const msg = e instanceof ApiError ? e.message : "Inverse request failed";
+      setInverseNote(`${msg}. Showing illustrative placeholder estimates instead.`);
+    } finally {
+      setInverseBusy(false);
     }
   };
 
@@ -402,6 +443,17 @@ export default function App() {
             <pre>{JSON.stringify(pendingRequest, null, 2)}</pre>
           </div>
         )}
+      </details>
+
+      <details className="more">
+        <summary>Inverse parameter estimation (k, h)</summary>
+        <InversePanel
+          params={inverseParams}
+          placeholder={inversePlaceholder}
+          busy={inverseBusy}
+          statusNote={inverseNote}
+          onRun={() => void runInverse()}
+        />
       </details>
 
       {metrics && (

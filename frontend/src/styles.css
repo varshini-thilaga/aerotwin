@@ -344,6 +344,30 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 .metrics-panel th, .metrics-panel td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .metrics-panel th[scope="row"], .metrics-panel thead th:first-child { text-align: left; }
 .metrics-panel td.best { font-weight: 700; color: var(--accent); }
+.inverse-panel { display: grid; gap: 10px; margin-top: 10px; }
+.inverse-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.inverse-head button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.inverse-head button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.inverse-head button:disabled { opacity: 0.5; cursor: not-allowed; }
+.inverse-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.inverse-row { display: grid; gap: 6px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.inverse-row-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 12px; }
+.inverse-val { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ci-track { display: grid; grid-template-columns: 36px 1fr 36px; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ci-range-min { text-align: right; }
+.ci-bar { position: relative; height: 8px; border-radius: 999px; background: var(--line); }
+.ci-interval { position: absolute; top: 0; height: 100%; border-radius: 999px; background: rgba(37, 99, 235, 0.45); }
+.ci-point { position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 999px; background: var(--accent); border: 2px solid var(--panel); transform: translate(-50%, -50%); }
 .shortcuts { margin-left: auto; align-self: center; }
 
 .viewer-fallback { flex: 1 1 280px; display: grid; place-content: center; gap: 6px; text-align: center; min-height: 280px; padding: 20px; border: 1px dashed var(--line); border-radius: 8px; background: var(--surface); }

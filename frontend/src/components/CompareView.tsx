@@ -43,7 +43,7 @@ export default function CompareView({ data, frame, extruded }: Props) {
         </figure>
       </div>
       <p className="metrics">
-        This frame: MAE {metrics.mae.toFixed(2)} K · RMSE {metrics.rmse.toFixed(2)} K · max error {metrics.max.toFixed(2)} K
+        This frame: MAE {metrics.mae.toFixed(2)} K · RMSE {metrics.rmse.toFixed(2)} K · max error {metrics.max.toFixed(2)} K · rel. L2 {(metrics.relL2 * 100).toFixed(2)}%
       </p>
     </section>
   );
